@@ -8,7 +8,7 @@ import { fmtClock } from './util.js';
 
 const S = () => ctx.store, st = () => ctx.store.state;
 export const APP = 'Snacktime';
-export const VERSION = '1.2.1';
+export const VERSION = '1.2.2';
 
 /* ----- shared bits ----- */
 function meta(e, now) {

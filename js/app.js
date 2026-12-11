@@ -5,7 +5,7 @@ import { Sync } from './sync.js';
 import { SupabaseRemote } from './remote-supabase.js';
 import { makeEvent, describe } from './model.js';
 import { esc, toLocalInput, fromLocalInput, fmtClock, fmtDur, HOUR, uid } from './util.js';
-import { openForm, saveForm, deleteEvent, timerToggle, timerSec, timerActive, refreshTimerWidget, parentNames } from './forms.js';
+import { openForm, saveForm, deleteEvent, timerToggle, autoEndSleep, autoEndSleepForTimer, timerSec, timerActive, refreshTimerWidget, parentNames } from './forms.js';
 import { dismissedPage, homePage, timelinePage, summaryPage, morePage, growthPage, pumpPage, healthPage, doctorPage, milestonesPage, settingsPage, APP, VERSION } from './pages.js';
 import { importCsvText } from './importer.js';
 import { dismissalState, foreverKey, feedDue } from './logic.js';
@@ -288,12 +288,17 @@ const ACTS = {
   'open-form': el => openForm(el.dataset.type, null, el.dataset.kind ? { kind: el.dataset.kind } : {}),
   'edit-event': el => { const e = store.get(el.dataset.id); if (e) openEvent(e); },
   'feed-open': () => openForm('feed'),
-  'timer-toggle': el => { timerToggle(el.dataset.side); refreshTimerWidget(); },
+  'timer-toggle': el => {
+    const before = timerActive(st().timers.feed);
+    timerToggle(el.dataset.side); refreshTimerWidget();
+    if (!before && timerActive(st().timers.feed) && autoEndSleepForTimer()) { ctx.sync.sync(); toast('Sleep timer ended'); }   // starting a feed = she is awake
+  },
   oz: el => { const i = sheet().querySelector('[name=oz]'); i.value = Math.max(0, (parseFloat(i.value) || 0) + parseFloat(el.dataset.d)); },
   'med-preset': el => { const r = sheet(); r.querySelector('[name=name]').value = el.dataset.name; r.querySelector('[name=dose]').value = el.dataset.dose; },
   'diaper-quick': el => {
-    const e = store.upsert(makeEvent('diaper', { data: { kind: el.dataset.kind } })); ctx.sync.sync();
-    toast(`${{ wet: 'Wet', dirty: 'Dirty', both: 'Wet + dirty' }[el.dataset.kind]} diaper logged`, () => { store.remove(e.id); ctx.sync.sync(); });
+    const e = store.upsert(makeEvent('diaper', { data: { kind: el.dataset.kind } }));
+    const endedSleeps = autoEndSleep(e); ctx.sync.sync();
+    toast(`${{ wet: 'Wet', dirty: 'Dirty', both: 'Wet + dirty' }[el.dataset.kind]} diaper logged${endedSleeps.length ? ' · sleep ended' : ''}`, () => { store.remove(e.id); endedSleeps.forEach(s => store.upsert(s)); ctx.sync.sync(); });
   },
   'sleep-toggle': () => {
     const open = store.list().find(e => e.type === 'sleep' && !e.end);

@@ -282,3 +282,31 @@ export function reminderText(events, hh, now = Date.now()) {
   if (sl) return { kind: 'sleep', body: `${name}'s been asleep for ${fmtMinutes((now - sl.start) / MIN)}, she is hungry!` };
   return { kind: 'feed', body: `Time to feed ${name} — last feed started ${fmtMinutes((now - d.feed.start) / MIN)} ago` };
 }
+
+/* ---------- auto-stop the sleep timer ----------
+   If she is being fed or has a dirty (or wet + dirty) diaper she is awake, so a running sleep timer is finished automatically.
+   A sleep is "running" when it is a sleep entry with no end. There is no separate local sleep-timer state: the Home Sleep button
+   and the Sleeping… row both read this open entry, so ending the entry stops everything on screen. */
+export function openSleeps(events) { return events.filter(e => !e.deleted && e.type === 'sleep' && !e.end); }
+
+/** Does this NEW entry mean she is awake? Feeds (any kind) and dirty / wet+dirty diapers. Wet-only diapers do not count. */
+export function wakesBaby(e) {
+  if (!e || e.deleted) return false;
+  if (e.type === 'feed') return true;
+  return e.type === 'diaper' && ['dirty', 'both'].includes(diaperKind(e));
+}
+
+/**
+ * The sleep entries that should be finished because `entry` (a new feed / dirty diaper) was logged, each with its new `end`.
+ * Sleep ends when the entry started (never later than now, never before the sleep began). Entries that started before the sleep
+ * (backfilling an older feed/diaper) leave it running.
+ */
+export function sleepEndsForEntry(events, entry, now = Date.now()) {
+  if (!wakesBaby(entry)) return [];
+  return openSleeps(events).filter(s => entry.start >= s.start).map(s => ({ ...s, end: Math.max(s.start, Math.min(entry.start, now)) }));
+}
+
+/** The sleep entries to finish because a feed timer was just started (ends at `now`). */
+export function sleepEndsForTimerStart(events, now = Date.now()) {
+  return openSleeps(events).map(s => ({ ...s, end: Math.max(s.start, now) }));
+}

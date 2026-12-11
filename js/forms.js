@@ -2,7 +2,7 @@
 import { ctx, seg, chips, field, when, val, openSheet, closeSheet, sheet, toast, applyWhen, compressPhoto, blobToDataUrl } from './ui.js';
 import { esc, toLocalInput, fromLocalInput, toDateInput, fromDateInput, resolveLoggedTime, dayLabel, fmtClock, fmtTime, fmtDur, round1 } from './util.js';
 import { makeEvent, describe, STOOL_COLORS, SYMPTOMS, MED_PRESETS, TYPE_LABEL } from './model.js';
-import { stashBags, planStashUse, FEVER_F, nextSide } from './logic.js';
+import { stashBags, planStashUse, FEVER_F, nextSide, sleepEndsForEntry, sleepEndsForTimerStart } from './logic.js';
 
 const store = () => ctx.store;
 export function parentNames() {
@@ -11,8 +11,21 @@ export function parentNames() {
   Object.values(st.events).forEach(e => e.byName && s.add(e.byName));
   return [...s];
 }
+/** Finish any running sleep that this NEW entry shows is over. Returns the previous versions (for undo) or []. */
+export function autoEndSleep(entry) {
+  const ended = sleepEndsForEntry(store().all(), entry);
+  return ended.map(s => { const prev = store().get(s.id); store().upsert(s); return prev; });
+}
+export function autoEndSleepForTimer() {
+  const ended = sleepEndsForTimerStart(store().all());
+  ended.forEach(s => store().upsert(s));
+  return ended.length;
+}
 function commit(ev, msg, undoPrev) {
-  const saved = store().upsert(ev); closeSheet(true);
+  const isNew = !store().get(ev.id);
+  const saved = store().upsert(ev);
+  if (isNew && autoEndSleep(saved).length) msg = `${msg || 'Saved'} · sleep ended`;
+  closeSheet(true);
   if (shiftedNote) { msg = `${msg || 'Saved'} · ${shiftedNote}`; shiftedNote = null; }
   toast(msg || 'Saved', undoPrev === undefined ? null : undoPrev);
   ctx.sync && ctx.sync.sync(); return saved;
