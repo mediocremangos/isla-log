@@ -48,6 +48,22 @@ export function fmtClock(sec) {
 }
 export const toLocalInput = ms => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 export const fromLocalInput = s => { const t = new Date(s).getTime(); return Number.isFinite(t) ? t : null; };
+export const DAY_MS = 86400e3;
+/** A logged time can never be in the future. datetime-local pickers default to TODAY, so just after midnight, typing
+ *  "11:55 PM" (meaning last night) lands on tonight, a day ahead. Returns { ms, shifted }:
+ *  - within `graceMin` of now: fine (clock skew / rounding to the minute)
+ *  - later today (same calendar day as now): assume last night -> one calendar day earlier (DST-safe)
+ *  - a future day: leave as is and let the form refuse it (shifted = false, future = true) */
+export function resolveLoggedTime(ms, now = Date.now(), graceMin = 5) {
+  if (ms == null || !Number.isFinite(ms)) return { ms, shifted: false, future: false };
+  if (ms <= now + graceMin * 60e3) return { ms, shifted: false, future: false };
+  const a = new Date(ms), b = new Date(now);
+  if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()) {
+    const y = new Date(a.getTime()); y.setDate(y.getDate() - 1);
+    if (y.getTime() <= now + graceMin * 60e3) return { ms: y.getTime(), shifted: true, future: false };
+  }
+  return { ms, shifted: false, future: true };
+}
 export const toDateInput = ms => toLocalInput(ms).slice(0, 10);
 export const fromDateInput = s => { const t = new Date(s + 'T12:00').getTime(); return Number.isFinite(t) ? t : null; };
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

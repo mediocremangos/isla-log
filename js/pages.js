@@ -8,7 +8,7 @@ import { fmtClock } from './util.js';
 
 const S = () => ctx.store, st = () => ctx.store.state;
 export const APP = 'Snacktime';
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 
 /* ----- shared bits ----- */
 function meta(e, now) {
@@ -108,9 +108,22 @@ export function homePage(now = Date.now()) {
     ${kpi(s.feeds.count, `feeds (usually ${FEEDS_PER_DAY.min}–${FEEDS_PER_DAY.max})`)}${kpi(`${s.diapers.wet}<span class="muted" style="font-size:16px"> / ${wetTarget(age.dayOfLife)}+</span>`, 'wet diapers', { pct: s.diapers.wet / wetTarget(age.dayOfLife) * 100 })}
     ${kpi(`${s.diapers.dirty}<span class="muted" style="font-size:16px"> / ${dirtyTarget(age.dayOfLife)}+</span>`, 'dirty diapers', { pct: s.diapers.dirty / dirtyTarget(age.dayOfLife) * 100 })}${kpi(fmtDur(s.sleep.totalMs) || '0m', 'sleep')}
   </div></div>
-  <div class="sec">Recent</div>
-  <div class="card list">${live.slice(0, 6).map(e => item(e, now)).join('') || '<div class="hold">Nothing logged yet. Tap a big button to start.</div>'}</div>
+  ${recentSection(live, now)}
   <p class="foot">${DISCLAIMER}</p>`;
+}
+
+/* Home RECENT: filter pills + the newest entries. The full list is sorted (store.list) and filtered BEFORE it is cut to the recent count,
+   so "Diapers" shows the most recent diapers, not just the diapers that happened to be among the newest entries overall. */
+export const RECENT_COUNT = 6;
+const RECENT_FILTERS = [['all', 'All'], ['feed', 'Feeds'], ['diaper', 'Diapers'], ['sleep', 'Sleeps']];
+export function recentEntries(list, filter = 'all', n = RECENT_COUNT) {
+  return list.filter(e => filter === 'all' || e.type === filter).slice().sort(byStartDesc).slice(0, n);
+}
+function recentSection(live, now) {
+  const f = ctx.ui.recentFilter || 'all', rows = recentEntries(live, f);
+  const label = { feed: 'feeds', diaper: 'diapers', sleep: 'sleeps' }[f];
+  return `<div class="secrow"><div class="sec">Recent</div><div class="filters recentfilters" role="group" aria-label="Filter recent entries">${RECENT_FILTERS.map(([k, l]) => `<button class="${k === f ? 'on' : ''}" data-act="recent-filter" data-f="${k}" aria-pressed="${k === f}">${l}</button>`).join('')}</div></div>
+  <div class="card list" data-recent="${f}">${rows.map(e => item(e, now, startOfDay(e.start) !== startOfDay(now))).join('') || `<div class="hold">${label ? `No ${label} logged yet.` : 'Nothing logged yet. Tap a big button to start.'}</div>`}</div>`;
 }
 
 /* ----- TIMELINE ----- */

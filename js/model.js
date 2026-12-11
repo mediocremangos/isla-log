@@ -35,7 +35,8 @@ export const isBottle = e => e.type === 'feed' && e.data.kind === 'bottle';
 export const isHidden = e => e.type === 'note' && !!e.data && e.data.dismiss === true;   // alert dismissals are stored as hidden notes
 export const live = events => events.filter(e => !e.deleted && !isHidden(e));
 export const ofType = (events, type) => events.filter(e => !e.deleted && e.type === type);
-export const byStartDesc = (a, b) => b.start - a.start || b.createdAt - a.createdAt;
+/** Newest first by start time (epoch ms); ties broken by createdAt, then id, so the order is always the same on every phone. */
+export const byStartDesc = (a, b) => (b.start - a.start) || ((b.createdAt || 0) - (a.createdAt || 0)) || String(b.id ?? '').localeCompare(String(a.id ?? ''));
 
 /** One-line human description of an event (used by the timeline, home list and edit sheet title). */
 export function describe(e) {

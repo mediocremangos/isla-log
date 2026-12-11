@@ -143,3 +143,7 @@ img.ph { width: 100%; border-radius: 14px; margin-top: 8px; display: block; max-
 .alert .ahead { padding-right: 48px; }
 .alert .x { color: var(--muted); }
 .duecard .abody .btn { margin-top: 4px; min-height: 46px; }
+.secrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 18px 2px 8px; }
+.secrow .sec { margin: 0; }
+.recentfilters { margin: 0; padding: 0; gap: 6px; }
+.recentfilters button { padding: 6px 12px; font-size: 13px; min-height: 32px; }

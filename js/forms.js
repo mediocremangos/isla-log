@@ -1,6 +1,6 @@
 // Bottom-sheet forms for adding / editing every kind of entry.
 import { ctx, seg, chips, field, when, val, openSheet, closeSheet, sheet, toast, applyWhen, compressPhoto, blobToDataUrl } from './ui.js';
-import { esc, toLocalInput, fromLocalInput, toDateInput, fromDateInput, fmtClock, fmtTime, fmtDur, round1 } from './util.js';
+import { esc, toLocalInput, fromLocalInput, toDateInput, fromDateInput, resolveLoggedTime, dayLabel, fmtClock, fmtTime, fmtDur, round1 } from './util.js';
 import { makeEvent, describe, STOOL_COLORS, SYMPTOMS, MED_PRESETS, TYPE_LABEL } from './model.js';
 import { stashBags, planStashUse, FEVER_F, nextSide } from './logic.js';
 
@@ -13,11 +13,22 @@ export function parentNames() {
 }
 function commit(ev, msg, undoPrev) {
   const saved = store().upsert(ev); closeSheet(true);
+  if (shiftedNote) { msg = `${msg || 'Saved'} · ${shiftedNote}`; shiftedNote = null; }
   toast(msg || 'Saved', undoPrev === undefined ? null : undoPrev);
   ctx.sync && ctx.sync.sync(); return saved;
 }
 const delBtn = ev => (ev ? `<button class="btn danger block" style="margin-top:10px" data-act="delete-event" data-id="${ev.id}">Delete this entry</button>` : '');
 const saveBtn = (label = 'Save') => `<button class="btn primary block" style="margin-top:6px;min-height:56px;font-size:18px" data-act="save-form">${label}</button>`;
+
+/** Read a datetime-local field and make sure it isn't in the future (see resolveLoggedTime). Returns ms, or an error string. */
+let shiftedNote = null;
+function readWhen(root, name = 'when', fallback = Date.now(), what = 'time') {
+  const r = resolveLoggedTime(fromLocalInput(val(root, name)) || fallback);
+  if (r.future) return `That ${what} is in the future (${dayLabel(r.ms)}). Check the date.`;
+  if (r.shifted) shiftedNote = `Saved as ${dayLabel(r.ms).toLowerCase() === 'yesterday' ? 'yesterday' : dayLabel(r.ms)}, ${fmtTime(r.ms)} (a time later today would be in the future)`;
+  return r.ms;
+}
+const isErr = v => typeof v === 'string';
 const whenField = (ms, label = 'When', name = 'when') => field(label, `<input type="datetime-local" name="${name}" value="${toLocalInput(ms)}">`);
 const num = (root, n) => { const v = parseFloat(val(root, n)); return Number.isFinite(v) ? v : null; };
 const loggedBy = ev => (ev ? `<p class="small muted" style="margin:10px 2px 0">Logged by ${esc(ev.byName || 'unknown')} · ${new Date(ev.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</p>` : '');
@@ -90,7 +101,8 @@ const FORMS = {
       const kind = val(root, 'kind'), fedBy = val(root, 'fedby') || ev?.data.fed_by || store().state.user?.name || null, note = val(root, 'note');
       if (kind === 'bottle') {
         const oz = num(root, 'oz'); if (!oz || oz <= 0) return 'Enter how many ounces.';
-        const start = fromLocalInput(val(root, 'when2')) || Date.now(), milk = val(root, 'milk');
+        const start = readWhen(root, 'when2'); if (isErr(start)) return start;
+        const milk = val(root, 'milk');
         const data = { kind: 'bottle', oz, milk, fed_by: fedBy, ...(note ? { note } : { note: undefined }) };
         let msg = `Bottle logged · ${oz} oz`;
         if (val(root, 'fromstash') && milk === 'breast') {
@@ -104,7 +116,7 @@ const FORMS = {
       const lm = num(root, 'lmin'), rm = num(root, 'rmin');
       const left = lm != null ? Math.round(lm * 60) : Math.round(timerSec(t, 'L', now));
       const right = rm != null ? Math.round(rm * 60) : Math.round(timerSec(t, 'R', now));
-      const start = t ? t.startedAt : (fromLocalInput(val(root, 'when')) || Date.now());
+      const start = t ? t.startedAt : readWhen(root, 'when', Date.now(), 'start time'); if (isErr(start)) return start;
       const data = { kind: 'breast', left_sec: left, right_sec: right, fed_by: fedBy, note: note || undefined };
       if (!left && !right) data.unknown = true; else data.unknown = undefined;
       data.last_side = left && right ? (t && t.last ? t.last : ev?.data.last_side || 'R') : left ? 'L' : right ? 'R' : undefined;
@@ -124,7 +136,8 @@ const FORMS = {
     },
     save(root, ev) {
       const kind = val(root, 'kind'), color = kind === 'wet' ? undefined : val(root, 'color') || undefined;
-      return commit(base('diaper', ev, { start: fromLocalInput(val(root, 'when')) || Date.now(), data: { kind, color, note: val(root, 'note') || undefined } }), 'Diaper saved');
+      const start = readWhen(root); if (isErr(start)) return start;
+      return commit(base('diaper', ev, { start, data: { kind, color, note: val(root, 'note') || undefined } }), 'Diaper saved');
     },
   },
 
@@ -140,7 +153,7 @@ const FORMS = {
     },
     save(root, ev) {
       const l = num(root, 'l') || 0, r = num(root, 'r') || 0; if (!l && !r) return 'Enter how many ounces you pumped.';
-      const start = fromLocalInput(val(root, 'when')) || Date.now(), minutes = num(root, 'min') || undefined;
+      const start = readWhen(root), minutes = num(root, 'min') || undefined; if (isErr(start)) return start;
       const pump = base('pump', ev, { start, data: { left_oz: l, right_oz: r, minutes } });
       if (!ev && val(root, 'tostash')) store().upsert(makeEvent('stash', { start, data: { oz: round1(l + r), remaining: round1(l + r), where: val(root, 'where') || 'fridge', source: pump.id } }));
       return commit(pump, `Pumped ${round1(l + r)} oz${!ev && val(root, 'tostash') ? ' · added to stash' : ''}`);
@@ -159,7 +172,8 @@ const FORMS = {
     save(root, ev) {
       const oz = num(root, 'oz'); if (!oz || oz <= 0) return 'Enter the ounces in the bag.';
       const rem = ev ? Math.min(oz, num(root, 'rem') ?? oz) : oz;
-      return commit(base('stash', ev, { start: fromLocalInput(val(root, 'when')) || Date.now(), data: { oz, remaining: rem, where: val(root, 'where'), stored_at: undefined } }), 'Milk bag saved');
+      const start = readWhen(root); if (isErr(start)) return start;
+      return commit(base('stash', ev, { start, data: { oz, remaining: rem, where: val(root, 'where'), stored_at: undefined } }), 'Milk bag saved');
     },
   },
 
@@ -171,8 +185,10 @@ const FORMS = {
         ${field('Note (optional)', `<input type="text" name="note" value="${esc(ev?.data.note || '')}">`)}${saveBtn(ev ? 'Save changes' : 'Save sleep')}`;
     },
     save(root, ev) {
-      const start = fromLocalInput(val(root, 'when')), end = fromLocalInput(val(root, 'end'));
-      if (!start) return 'Enter when she fell asleep.'; if (end && end <= start) return 'Wake time must be after the sleep start.';
+      if (!fromLocalInput(val(root, 'when'))) return 'Enter when she fell asleep.';
+      const start = readWhen(root, 'when', Date.now(), 'sleep start'); if (isErr(start)) return start;
+      let end = fromLocalInput(val(root, 'end'));
+      if (end) { const re = resolveLoggedTime(end); if (re.future) return 'The wake-up time is in the future. Check the date.'; end = re.ms; } if (end && end <= start) return 'Wake time must be after the sleep start.';
       return commit(base('sleep', ev, { start, end: end || null, data: { note: val(root, 'note') || undefined } }), end ? `Sleep saved · ${fmtDur(end - start)}` : 'Sleep started');
     },
   },
@@ -199,7 +215,8 @@ const FORMS = {
       if (kind === 'temp') { const t = num(root, 'temp'); if (!t || t < 85 || t > 110) return 'Enter a temperature in °F, like 98.6.'; data = { kind: 'temp', temp_f: round1(t), method: val(root, 'method'), note }; }
       else if (kind === 'med') { const name = val(root, 'name'); if (!name) return 'Enter the medicine name.'; data = { kind: /vitamin d/i.test(name) ? 'vitd' : 'med', name, dose: val(root, 'dose') || undefined, note }; }
       else { const sy = val(root, 'symptom'); if (!sy && !note) return 'Pick a symptom or add a note.'; data = { kind: 'symptom', symptom: sy || 'Other', note }; }
-      return commit(base('health', ev, { start: fromLocalInput(val(root, 'when')) || Date.now(), data }), kind === 'temp' ? `Temp ${data.temp_f}°F saved` : 'Saved');
+      const start = readWhen(root); if (isErr(start)) return start;
+      return commit(base('health', ev, { start, data }), kind === 'temp' ? `Temp ${data.temp_f}°F saved` : 'Saved');
     },
   },
 
@@ -217,6 +234,7 @@ const FORMS = {
       const lb = num(root, 'lb') || 0, oz = num(root, 'oz') || 0, len = num(root, 'len'), head = num(root, 'head'), w = lb * 16 + oz;
       if (!w && !len && !head) return 'Enter at least one measurement.';
       const start = fromDateInput(val(root, 'date')) || Date.now();
+      if (start > Date.now() + 86400e3) return 'That date is in the future. Check the date.';
       return commit(base('growth', ev, { start, data: { weight_oz: w ? round1(w) : undefined, length_in: len ?? undefined, head_in: head ?? undefined, birth: val(root, 'birth') || undefined, note: val(root, 'note') || undefined } }), 'Measurements saved');
     },
   },
@@ -233,6 +251,7 @@ const FORMS = {
     },
     save(root, ev) {
       const start = fromDateInput(val(root, 'date')) || Date.now();
+      if (start > Date.now() + 86400e3) return 'That date is in the future. Check the date.';
       return commit(base('visit', ev, { start, data: { title: val(root, 'title') || 'Doctor visit', notes: val(root, 'notes') || undefined, vaccines: val(root, 'vax') || undefined, next: fromDateInput(val(root, 'next')) || undefined } }), 'Visit saved');
     },
   },
@@ -256,7 +275,7 @@ const FORMS = {
         ${saveBtn(ev ? 'Save changes' : 'Save')}`;
     },
     async save(root, ev) {
-      const kind = val(root, 'kind'), start = fromLocalInput(val(root, 'when')) || Date.now(), text = val(root, 'text');
+      const kind = val(root, 'kind'), text = val(root, 'text'); const start = readWhen(root); if (isErr(start)) return start;
       if (kind === 'note') { if (!text) return 'Type a note.'; return commit(base('note', ev, { start, data: { text } }), 'Note saved'); }
       const title = val(root, 'title'); if (!title) return 'Give the milestone a title.';
       const m = base('milestone', ev, { start, data: { title, text: text || undefined } });

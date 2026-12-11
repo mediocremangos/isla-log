@@ -268,6 +268,7 @@ const ACTS = {
   back: () => { ui.sub = null; render(); },
   'goto-settings': () => { ui.tab = 'more'; ui.sub = 'settings'; window.scrollTo(0, 0); render(); },
   filter: el => { ui.filter = el.dataset.f; ui.limit = 120; render(); },
+  'recent-filter': el => { ui.recentFilter = el.dataset.f; render(); },
   'more-rows': () => { ui.limit += 120; render(); },
   'auth-mode': el => { ui.authMode = el.dataset.m; ui.msg = ''; render(); },
   'setup-mode': el => { ui.setupMode = el.dataset.m; ui.msg = ''; render(); },

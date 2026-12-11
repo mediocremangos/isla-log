@@ -1,6 +1,6 @@
 // Local-first store. Everything the UI shows comes from here; writes are applied locally at once and queued
 // (the "dirty" map) until the sync engine pushes them. Works the same in demo mode (nothing ever syncs).
-import { isHidden } from './model.js';
+import { isHidden, byStartDesc } from './model.js';
 import { uid } from './util.js';
 
 export const KEY = 'isla.v1';            // cloud mode
@@ -41,7 +41,7 @@ export class Store {
   get birth() { return this.state.household?.birth_at ?? null; }
   /** All non-deleted events, newest first. */
   list() {
-    if (!this._list) this._list = Object.values(this.state.events).filter(e => !e.deleted && !isHidden(e)).sort((a, b) => b.start - a.start || b.createdAt - a.createdAt);
+    if (!this._list) this._list = Object.values(this.state.events).filter(e => !e.deleted && !isHidden(e)).sort(byStartDesc);
     return this._list;
   }
   all() { return Object.values(this.state.events); }
