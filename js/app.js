@@ -8,7 +8,8 @@ import { esc, toLocalInput, fromLocalInput, fmtClock, fmtDur, HOUR, uid } from '
 import { openForm, saveForm, deleteEvent, timerToggle, timerSec, timerActive, refreshTimerWidget, parentNames } from './forms.js';
 import { dismissedPage, homePage, timelinePage, summaryPage, morePage, growthPage, pumpPage, healthPage, doctorPage, milestonesPage, settingsPage, APP, VERSION } from './pages.js';
 import { importCsvText } from './importer.js';
-import { dismissalState, foreverKey } from './logic.js';
+import { dismissalState, foreverKey, feedDue } from './logic.js';
+import { pushEnv, enablePush, disablePush, syncPush, currentSub } from './push.js';
 import { hashId } from './util.js';
 
 /* ----- alert dismissals: hidden 'note' entries, so they queue offline and sync to the other parent like any entry ----- */
@@ -224,6 +225,41 @@ function submitOnboard() {
   ui.msg = ''; enterApp();
 }
 
+/* ---------- feed reminders: household settings, snooze, push on/off ---------- */
+const pushState = ui.push = ui.push || { loaded: false };
+async function loadPushState() {
+  if (!cloud) return;
+  const env = pushEnv(); pushState.env = env; pushState.perm = env.ok ? Notification.permission : null;
+  pushState.on = env.ok && pushState.perm === 'granted' && !!(await currentSub());
+  try { pushState.status = await remote.pushStatus(); } catch { /* offline */ }
+  pushState.loaded = true; render();
+}
+async function refreshHousehold() {
+  const h = st().household; if (!remote || !h) return;
+  try {
+    const fresh = await remote.getHousehold(h.id), cur = st().household;
+    if (cur && cur.id === fresh.id && JSON.stringify({ ...cur, ...fresh }) !== JSON.stringify(cur)) store.patch({ household: { ...cur, ...fresh } }, 'sync');
+  } catch { /* offline */ }
+}
+let lastHhRefresh = 0;
+async function doSnooze() {
+  const h = st().household, d = h && feedDue(store.all(), h, Date.now()); if (!d) return toast('No feed to snooze yet');
+  if (h.snooze_enabled === false) return toast('Snooze is turned off');
+  try {
+    if (remote) { const until = await remote.snoozeFeed(); await refreshHousehold(); toast(`Snoozed until ${new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`); }
+    else { const until = Date.now() + (h.snooze_min || 15) * 60e3; store.patch({ household: { ...h, snoozed_until: until, snoozed_feed_id: d.feed.id } }); toast('Snoozed ' + (h.snooze_min || 15) + ' min'); }
+  } catch (e) { toast('Could not snooze: ' + friendly(e)); }
+}
+const qs = new URLSearchParams(location.search);
+let pendingSnooze = qs.get('snooze') === '1';     // opened from the notification's Snooze button
+if ((qs.has('snooze') || qs.has('due')) && history.replaceState) { qs.delete('snooze'); qs.delete('due'); history.replaceState(null, '', location.pathname + (qs.toString() ? '?' + qs : '') + location.hash); }
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'notification-click' && e.data.snooze) { if (ui.screen === 'app') doSnooze(); else pendingSnooze = true; } });
+ctx.sync.onStatus(s => {
+  if (s.state !== 'synced') return;
+  if (pendingSnooze && ui.screen === 'app') { pendingSnooze = false; doSnooze(); }
+  if (remote && Date.now() - lastHhRefresh > 20e3) { lastHhRefresh = Date.now(); refreshHousehold(); }
+});
+
 /* ---------- actions ---------- */
 const openEvent = e => openForm(e.type === 'note' ? 'milestone' : e.type, e);
 const ACTS = {
@@ -240,7 +276,7 @@ const ACTS = {
   'onboard-submit': (el, e) => { e.preventDefault(); submitOnboard(); },
   'sign-out': async () => {
     const n = store.pending(); if (n && !confirm(`${n} entr${n === 1 ? 'y has' : 'ies have'} not synced yet. Sign out anyway?`)) return;
-    ctx.sync.stop(); try { await remote.signOut(); } catch {}
+    ctx.sync.stop(); try { await disablePush(remote); } catch {} try { await remote.signOut(); } catch {}
     store.state.events = {}; store.state.dirty = {}; store.patch({ user: null, household: null, members: [], lastPull: null, timers: { feed: null } }); ui.screen = 'auth'; ui.sub = null; ui.tab = 'home'; render();
   },
   'reset-demo': () => { if (confirm('Erase all demo data on this phone?')) { localStorage.removeItem(DEMO_KEY); location.reload(); } },
@@ -277,6 +313,23 @@ const ACTS = {
   'copy-invite': async () => { try { await navigator.clipboard.writeText(st().household.invite_code); toast('Invite code copied'); } catch { toast('Code: ' + st().household.invite_code); } },
   'share-invite': async () => { const t = `Join ${st().household.baby_name}'s log in ${APP}. Create an account, choose "Join with a code", and enter: ${st().household.invite_code}`; try { await navigator.share({ text: t }); } catch { try { await navigator.clipboard.writeText(t); toast('Message copied'); } catch {} } },
   'toggle-invites': async () => { try { const h = await remote.updateHousehold(st().household.id, { join_open: !st().household.join_open }); store.patch({ household: { ...st().household, ...h } }); toast(h.join_open ? 'Invites are open' : 'Invites locked'); } catch (e) { toast('Could not change: ' + friendly(e)); } },
+  'snooze-feed': () => doSnooze(),
+  'push-on': async el => {
+    pushState.msg = ''; pushState.msgErr = false;
+    try {
+      const r = await enablePush(remote, cfg.vapidPublicKey);          // the permission prompt is the first await: it must run inside this tap
+      if (!r.ok) { pushState.msg = r.permission === 'denied' ? '' : 'Notifications were not allowed.'; pushState.perm = r.permission; }
+      else { pushState.msg = "Done. You'll get a reminder when a feed is due."; }
+    } catch (e) { pushState.msg = 'Could not turn on notifications: ' + friendly(e); pushState.msgErr = true; }
+    await loadPushState();
+  },
+  'push-off': async () => { try { await disablePush(remote); pushState.msg = 'Notifications are off for this phone.'; pushState.msgErr = false; } catch (e) { pushState.msg = friendly(e); pushState.msgErr = true; } await loadPushState(); },
+  'push-test': async () => {
+    pushState.msg = 'Sending a test…'; pushState.msgErr = false; render();
+    try { const r = await remote.testPush(); pushState.msg = r && r.sent ? 'Test sent. It should arrive in a few seconds.' : 'Nothing was sent. Try turning notifications off and on again.'; pushState.msgErr = !(r && r.sent); }
+    catch (e) { pushState.msg = 'Could not send a test: ' + friendly(e); pushState.msgErr = true; }
+    render();
+  },
   'sync-now': () => { ctx.sync.sync(); toast('Syncing…'); },
   'export-backup': async () => {
     const text = store.exportBackup(), name = `isla-log-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -296,6 +349,12 @@ document.addEventListener('change', async e => {
   if (t.dataset && t.dataset.set) {
     const h = st().household;
     if (t.dataset.set === 'pedi') return store.setSettings({ pediPhone: t.value.trim() });
+    if (t.dataset.set === 'feedint' || t.dataset.set === 'snoozeon') {
+      const rp = t.dataset.set === 'feedint' ? { feed_interval_min: +t.value } : { snooze_enabled: t.checked };
+      store.patch({ household: { ...h, ...rp } });
+      if (remote) { try { await remote.updateHousehold(h.id, rp); } catch (err) { toast('Saved here, but could not update the shared copy'); } }
+      return;
+    }
     const patch = t.dataset.set === 'babyname' ? { baby_name: t.value.trim() || h.baby_name } : { birth_at: fromLocalInput(t.value) || h.birth_at };
     store.patch({ household: { ...h, ...patch } });
     if (remote) { try { await remote.updateHousehold(h.id, patch); } catch (err) { toast('Saved here, but could not update the shared copy'); } }
@@ -313,5 +372,8 @@ document.addEventListener('change', async e => {
 });
 
 /* ---------- go ---------- */
+let wasSettings = false;
+document.addEventListener('click', () => { const on = ui.sub === 'settings'; if (on && !wasSettings) loadPushState(); wasSettings = on; });
+if (cloud) ctx.sync.onStatus(s => { if (s.state === 'synced' && !pushState.registered) { pushState.registered = true; syncPush(remote, cfg.vapidPublicKey).catch(() => {}); } });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 boot();

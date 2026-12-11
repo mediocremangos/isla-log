@@ -2,7 +2,7 @@
 // No DOM and no storage in here so it can be unit-tested in Node.
 // This is general newborn guidance (AAP / CDC style), NOT medical advice.
 import { MIN, HOUR, DAY, startOfDay, dayLabel, round1 } from './util.js';
-import { byStartDesc, ofType, fmtWeight } from './model.js';
+import { byStartDesc, ofType, fmtWeight, diaperKind } from './model.js';
 
 export const FEVER_F = 100.4;          // call the pediatrician right away for babies under 3 months
 export const LOW_TEMP_F = 97.5;
@@ -56,8 +56,8 @@ export function summarize(events, from, to, now = Date.now()) {
     },
     diapers: {
       total: di.length,
-      wet: di.filter(e => e.data.kind === 'wet' || e.data.kind === 'both').length,
-      dirty: di.filter(e => e.data.kind === 'dirty' || e.data.kind === 'both').length,
+      wet: di.filter(e => ['wet', 'both'].includes(diaperKind(e))).length,
+      dirty: di.filter(e => ['dirty', 'both'].includes(diaperKind(e))).length,
     },
     sleep: { count: sl.length, totalMs: sleepSegs.reduce((a, b) => a + b, 0), longestMs: Math.max(0, ...sleepSegs) },
     pump: { count: pm.length, oz: round1(sum(pm, e => (+e.data.left_oz || 0) + (+e.data.right_oz || 0))) },
@@ -248,4 +248,37 @@ export function dismissedList(alerts, events) {
   for (const a of alerts) { byKey.set(a.key, a); if (a.forever) byKey.set(foreverKey(a.id), a); }
   return [...st.values()].map(rec => ({ key: rec.data.key, title: (byKey.get(rec.data.key) || {}).title || rec.data.title || 'Alert', current: byKey.has(rec.data.key), by: rec.byName || null, at: rec.updatedAt, forever: String(rec.data.key).startsWith('forever:') }))
     .sort((a, b) => (b.at || 0) - (a.at || 0));
+}
+
+/* ---------- feed reminders (mirrors public.claim_due_feed_reminders in supabase/schema.sql) ---------- */
+export const FEED_INTERVAL_DEFAULT = 180;      // minutes after the START of the latest feed
+export const SNOOZE_MIN_DEFAULT = 15;
+export const REMINDER_GRACE_MIN = 15;
+
+/** "11m", "3h", "2h 50m" */
+export function fmtMinutes(m) {
+  m = Math.max(0, Math.floor(m));
+  if (m < 60) return `${m}m`;
+  return m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/**
+ * When is the next feed due? null if no feed has been logged. Due = start of the newest feed (any type) + interval,
+ * or the snooze time if she was snoozed for that same feed. `hh` is the household record.
+ */
+export function feedDue(events, hh, now = Date.now()) {
+  const f = ofType(events, 'feed').filter(e => e.start <= now + 5 * MIN).sort(byStartDesc)[0];
+  if (!f) return null;
+  let due = f.start + (hh.feed_interval_min || FEED_INTERVAL_DEFAULT) * MIN, snoozed = false;
+  if (hh.snoozed_feed_id === f.id && hh.snoozed_until && hh.snoozed_until > due) { due = hh.snoozed_until; snoozed = true; }
+  return { feed: f, due, snoozed, overdue: now >= due };
+}
+
+/** The notification text. A running sleep timer (under 12h) switches to the "asleep for ..." wording. */
+export function reminderText(events, hh, now = Date.now()) {
+  const d = feedDue(events, hh, now); if (!d) return null;
+  const name = hh.baby_name || 'Baby';
+  const sl = ofType(events, 'sleep').filter(e => !e.end && e.start <= now && e.start > now - 12 * HOUR).sort(byStartDesc)[0];
+  if (sl) return { kind: 'sleep', body: `${name}'s been asleep for ${fmtMinutes((now - sl.start) / MIN)}, she is hungry!` };
+  return { kind: 'feed', body: `Time to feed ${name} — last feed started ${fmtMinutes((now - d.feed.start) / MIN)} ago` };
 }

@@ -1,14 +1,14 @@
 // Page renderers. Each returns an HTML string; app.js wires the clicks (data-act="...").
 import { ctx } from './ui.js';
 import { esc, fmtTime, fmtAgo, fmtDur, fmtDateShort, dayLabel, toLocalInput, DAY, HOUR, MIN, startOfDay, round1 } from './util.js';
-import { describe, TYPE_ICON, TYPE_LABEL, ofType, byStartDesc, fmtWeight } from './model.js';
-import { dismissalState, splitDismissed, dismissedList, ageInfo, computeAlerts, lastFeed, nextSide, sleepStatus, last24h, weekSummary, wetTarget, dirtyTarget, FEEDS_PER_DAY, groupByDay, stashBags, growthSeries, DISCLAIMER, wakeWindow, weightChange, summarize } from './logic.js';
+import { describe, iconFor, diaperKind, TYPE_ICON, TYPE_LABEL, ofType, byStartDesc, fmtWeight } from './model.js';
+import { feedDue, reminderText, fmtMinutes, dismissalState, splitDismissed, dismissedList, ageInfo, computeAlerts, lastFeed, nextSide, sleepStatus, last24h, weekSummary, wetTarget, dirtyTarget, FEEDS_PER_DAY, groupByDay, stashBags, growthSeries, DISCLAIMER, wakeWindow, weightChange, summarize } from './logic.js';
 import { timerSec, timerActive } from './forms.js';
 import { fmtClock } from './util.js';
 
 const S = () => ctx.store, st = () => ctx.store.state;
 export const APP = 'Snacktime';
-export const VERSION = '1.1.0';
+export const VERSION = '1.2.0';
 
 /* ----- shared bits ----- */
 function meta(e, now) {
@@ -20,7 +20,7 @@ function meta(e, now) {
 }
 export function item(e, now = Date.now(), withDay = false) {
   const d = e.data || {}; const sub = e.type === 'milestone' && d.text ? `<br><span class="m">${esc(d.text)}</span>` : '';
-  return `<button class="item" data-act="edit-event" data-id="${e.id}"><span class="dot ${e.type}">${TYPE_ICON[e.type]}</span><span class="grow"><span class="t">${esc(describe(e))}</span><br><span class="m">${withDay ? dayLabel(e.start, now) + ' · ' : ''}${meta(e, now)}</span>${sub}</span>${e.type === 'health' && d.kind === 'temp' && d.temp_f >= 100.4 ? '<span class="tag bad">fever</span>' : ''}</button>`;
+  return `<button class="item" data-act="edit-event" data-id="${e.id}"><span class="dot ${e.type}${e.type === 'diaper' ? ' ' + (diaperKind(e) || 'wet') : ''}">${iconFor(e)}</span><span class="grow"><span class="t">${esc(describe(e))}</span><br><span class="m">${withDay ? dayLabel(e.start, now) + ' · ' : ''}${meta(e, now)}</span>${sub}</span>${e.type === 'health' && d.kind === 'temp' && d.temp_f >= 100.4 ? '<span class="tag bad">fever</span>' : ''}</button>`;
 }
 const alertHtml = (a, forceOpen) => {
   const open = a.level === 'danger' || forceOpen || (ctx.ui.openAlerts || {})[a.id];
@@ -35,10 +35,20 @@ export function alertState(now) {
   return splitDismissed(computeAlerts(S().all(), { birth: h.birth_at, now }), S().all());
 }
 export function visibleAlerts(now) { return alertState(now).visible; }
+/** Home: a feed is due (3h after the start of the last feed by default). Has the Snooze button the notification opens to. */
+export const DUE_WINDOW = 90 * MIN;          // stop nagging this long after the due time
+export function dueCard(now) {
+  const h = st().household; if (!h) return '';
+  const d = feedDue(S().all(), h, now);
+  if (!d || now < d.due || now > d.due + DUE_WINDOW) return '';
+  const r = reminderText(S().all(), h, now), snz = h.snooze_enabled !== false;
+  return `<div class="alert warn open duecard" data-due="1"><div class="ahead"><span class="ic">🍼</span><b class="grow">Feed due · ${fmtMinutes((now - d.feed.start) / MIN)} since the last feed started</b></div><div class="abody"><p>${esc(r.body)}</p>${snz ? `<button class="btn" data-act="snooze-feed">Snooze ${h.snooze_min || 15} min</button>` : ''}</div></div>`;
+}
 /** Home: warnings and dangers as cards; low-priority info notes collapse into one line. */
 function homeAlerts(now) {
   const { visible, dismissed } = alertState(now);
-  const main = visible.filter(a => a.level !== 'info'), info = visible.filter(a => a.level === 'info');
+  const dueShown = !!dueCard(now);      // the Feed due card says the same thing as the gentle 'N hours since the last feed' note
+  const main = visible.filter(a => a.level !== 'info' && !(dueShown && a.id === 'feed-gap' && a.level === 'warn')), info = visible.filter(a => a.level === 'info');
   const openInfo = !!ctx.ui.infoOpen;
   let html = main.map(a => alertHtml(a)).join('');
   if (info.length) {
@@ -73,7 +83,7 @@ export function homePage(now = Date.now()) {
   const demoBanner = st().mode === 'demo' && !st().settings.demoBannerDismissed ? '<div class="demo row"><span class="grow">Demo mode: entries stay on this phone and are not shared.</span><button class="x" data-act="dismiss-demo" aria-label="Dismiss demo notice">×</button></div>' : '';
   return `${demoBanner}
   <div class="top"><div class="ttl"><h1>${esc(h.baby_name)}</h1><div class="sub">${age.label}</div></div>${syncChip()}${avatar()}</div>
-  ${homeAlerts(now)}
+  ${dueCard(now)}${homeAlerts(now)}
   <div class="grid3" style="margin-bottom:12px">
     <div class="stat feed"><div class="k">Last feed</div><div class="v">${lf ? fmtAgo(lf.start, now) : '—'}</div><div class="s">${lf ? lastFeedDesc + ' · ' : ''}${ns.side ? 'next: ' + (ns.side === 'L' ? 'Left' : 'Right') : 'next: either'}</div></div>
     <div class="stat diaper"><div class="k">Diaper</div><div class="v">${ld ? fmtAgo(ld.start, now) : '—'}</div><div class="s">24h: ${s.diapers.wet} wet · ${s.diapers.dirty} dirty</div></div>
@@ -208,7 +218,7 @@ export function doctorPage(now = Date.now()) {
 export function milestonesPage(now = Date.now()) {
   const ev = S().list().filter(e => e.type === 'milestone' || e.type === 'note');
   return `${sub('Milestones & notes', '<button class="btn primary sm" data-act="open-form" data-type="milestone">+ Add</button>')}
-  ${ev.map(e => `<button class="card" style="display:block;width:100%;text-align:left" data-act="edit-event" data-id="${e.id}"><div class="row"><span class="dot ${e.type}">${TYPE_ICON[e.type]}</span><div class="grow"><b>${esc(e.type === 'note' ? 'Note' : e.data.title)}</b><div class="m small muted">${dayLabel(e.start, now)} · ${fmtTime(e.start)}${e.byName ? ' · ' + esc(e.byName) : ''}</div></div></div>${e.data.text ? `<p style="margin-top:8px">${esc(e.data.text)}</p>` : ''}${e.data.photo ? `<img class="ph" alt="" data-photo="${esc(e.data.photo)}">` : ''}${e.data.photo_data ? `<img class="ph" alt="" src="${e.data.photo_data}">` : ''}</button>`).join('') || '<div class="card hold">First smile, first bath, first outing... add them here.</div>'}`;
+  ${ev.map(e => `<button class="card" style="display:block;width:100%;text-align:left" data-act="edit-event" data-id="${e.id}"><div class="row"><span class="dot ${e.type}">${iconFor(e)}</span><div class="grow"><b>${esc(e.type === 'note' ? 'Note' : e.data.title)}</b><div class="m small muted">${dayLabel(e.start, now)} · ${fmtTime(e.start)}${e.byName ? ' · ' + esc(e.byName) : ''}</div></div></div>${e.data.text ? `<p style="margin-top:8px">${esc(e.data.text)}</p>` : ''}${e.data.photo ? `<img class="ph" alt="" data-photo="${esc(e.data.photo)}">` : ''}${e.data.photo_data ? `<img class="ph" alt="" src="${e.data.photo_data}">` : ''}</button>`).join('') || '<div class="card hold">First smile, first bath, first outing... add them here.</div>'}`;
 }
 
 /* ----- settings ----- */
@@ -222,6 +232,28 @@ export function dismissedPage(now = Date.now()) {
   <div class="card list">${list.map(d => `<div class="item"><span class="grow"><span class="t">${esc(d.title)}</span><br><span class="m">${d.forever ? 'Turned off for good · ' : ''}${d.by ? 'Dismissed by ' + esc(d.by) + ' · ' : ''}${d.at ? fmtDateShort(d.at) + ' ' + fmtTime(d.at) : ''}${d.current ? '' : ' · no longer active'}</span></span><button class="btn sm" data-act="restore-alert" data-key="${esc(d.key)}">Restore</button></div>`).join('') || '<div class="hold">Nothing dismissed.</div>'}</div>
   ${list.length > 1 ? '<button class="btn block" data-act="restore-all-alerts">Restore all</button>' : ''}
   <p class="small muted" style="margin:8px 2px">A dismissed alert comes back on its own if something new triggers it, like a new high temperature, a longer gap between feeds, or a new day with too few wet diapers.</p>`;
+}
+function reminderSettings(s, h) {
+  const cloud = s.mode === 'cloud', p = ctx.ui.push || {}, iv = h.feed_interval_min || 180, snz = h.snooze_enabled !== false;
+  const opts = [...new Set([90, 120, 150, 165, 180, 195, 210, 240, iv])].sort((a, b) => a - b);
+  const label = m => (m % 60 === 0 ? `${m / 60} hour${m === 60 ? '' : 's'}` : fmtMinutes(m));
+  let push = '';
+  if (cloud) {
+    const env = p.env || {};
+    if (!p.loaded) push = '<p class="small muted">Checking notification status…</p>';
+    else if (env.reason === 'ios-install') push = '<p class="small">To get reminders on an iPhone, add ' + APP + ' to your Home Screen first: tap Share, then <b>Add to Home Screen</b>, and open it from the new icon. Then come back here. (Needs iOS 16.4 or newer.)</p>';
+    else if (env.reason === 'unsupported') push = '<p class="small muted">This browser can\'t receive push notifications.</p>';
+    else if (p.perm === 'denied') push = '<p class="small err">Notifications are blocked for ' + APP + '. On iPhone: Settings → Notifications → ' + APP + ' → Allow Notifications. Then come back and tap the button.</p>';
+    else if (p.on) push = '<div class="okmsg" data-push-on>✓ Notifications are on for this phone</div><div class="grid2" style="margin-top:8px"><button class="btn" data-act="push-test">Send a test</button><button class="btn" data-act="push-off">Turn off</button></div>';
+    else push = '<button class="btn primary block" data-act="push-on">🔔 Turn on notifications on this phone</button>';
+    if (p.msg) push += `<p class="small ${p.msgErr ? 'err' : 'muted'}" style="margin-top:8px">${esc(p.msg)}</p>`;
+    if ((p.status || []).length) push += `<p class="small muted" style="margin-top:10px" data-push-status>${p.status.map(m => `${esc(m.display_name)}: ${m.devices ? `on (${m.devices} device${m.devices === 1 ? '' : 's'})` : 'not on yet'}`).join(' · ')}</p>`;
+  } else push = '<p class="small muted">Push notifications need a signed-in account. In demo mode you still get the Feed due card on the home screen.</p>';
+  return `<div class="card" data-reminders><h3>Feed reminders</h3>
+    <p class="small muted">${esc(h.baby_name)} is due for a feed this long after the <b>start</b> of her last feed. Everyone with notifications on gets one reminder, and logging a feed moves it.</p>
+    <label class="f"><span>Remind me every</span><select data-set="feedint">${opts.map(m => `<option value="${m}" ${m === iv ? 'selected' : ''}>${label(m)}</option>`).join('')}</select></label>
+    <label class="f row"><input type="checkbox" data-set="snoozeon" style="width:24px;height:24px" ${snz ? 'checked' : ''}><span style="margin:0;font-size:14px;color:var(--text)">Show a "Snooze ${h.snooze_min || 15} min" button when a feed is due</span></label>
+    ${push}</div>`;
 }
 export function settingsPage() {
   const s = st(), h = s.household, cloud = s.mode === 'cloud', th = s.settings.theme;
@@ -240,6 +272,7 @@ export function settingsPage() {
     ${(s.settings.demoNames || []).length > 1 ? `<div class="seg" style="margin-top:10px">${s.settings.demoNames.map(n => `<button data-act="demo-user" data-name="${esc(n)}" class="${s.user?.name === n ? 'on' : ''}">I'm ${esc(n)}</button>`).join('')}</div><p class="small muted">(Demo only: switch who is logging, to test "logged by".)</p>` : ''}`}</div>
   <div class="card"><h3>Pediatrician</h3><label class="f"><span>Phone number (so alerts can dial it)</span><input type="tel" data-set="pedi" value="${esc(s.settings.pediPhone || '')}" placeholder="(208) 555-0123"></label></div>
   ${alertsSettings(s)}
+  ${reminderSettings(s, h)}
   <div class="card"><h3>Display</h3><div class="seg" data-theme-seg>${[['night', 'Night'], ['red', 'Dim red']].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${(th === 'red' ? 'red' : 'night') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <p class="small muted">${APP} is always dark, which is easy on the eyes at night. Dim red keeps your eyes adjusted for 3 AM feeds.</p></div>
   <div class="card"><h3>Data</h3>

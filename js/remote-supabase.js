@@ -5,7 +5,8 @@ const ms = s => (s == null ? null : new Date(s).getTime());
 const wrap = e => (e instanceof Error ? e : Object.assign(new Error(e.message || String(e)), { code: e.code, status: e.status }));
 export const toRow = e => ({ id: e.id, household_id: e.hid, type: e.type, started_at: iso(e.start), ended_at: iso(e.end), data: e.data || {}, logged_by_name: e.byName || null, deleted: !!e.deleted });
 export const fromRow = r => ({ id: r.id, hid: r.household_id, type: r.type, start: ms(r.started_at), end: ms(r.ended_at), data: r.data || {}, by: r.logged_by, byName: r.logged_by_name, deleted: !!r.deleted, createdAt: ms(r.created_at), updatedAt: ms(r.updated_at), _updated: r.updated_at });
-const hh = h => (h ? { id: h.id, baby_name: h.baby_name, birth_at: ms(h.birth_at), invite_code: h.invite_code, join_open: h.join_open } : null);
+const hh = h => (h ? { id: h.id, baby_name: h.baby_name, birth_at: ms(h.birth_at), invite_code: h.invite_code, join_open: h.join_open,
+  feed_interval_min: h.feed_interval_min ?? 180, snooze_enabled: h.snooze_enabled ?? true, snooze_min: h.snooze_min ?? 15, snoozed_until: ms(h.snoozed_until), snoozed_feed_id: h.snoozed_feed_id || null } : null);
 
 export class SupabaseRemote {
   constructor(cfg, lib = globalThis.supabase) {
@@ -47,7 +48,23 @@ export class SupabaseRemote {
   }
   async updateHousehold(hid, patch) {
     const row = {}; if ('baby_name' in patch) row.baby_name = patch.baby_name; if ('birth_at' in patch) row.birth_at = iso(patch.birth_at); if ('join_open' in patch) row.join_open = patch.join_open;
+    for (const k of ['feed_interval_min', 'snooze_enabled', 'snooze_min']) if (k in patch) row[k] = patch[k];
     const { data, error } = await this.client.from('households').update(row).eq('id', hid).select().single(); if (error) throw wrap(error); return hh(data);
+  }
+  async getHousehold(hid) {
+    const { data, error } = await this.client.from('households').select('*').eq('id', hid).single(); if (error) throw wrap(error); return hh(data);
+  }
+  /* ---- feed reminders (Web Push) ---- */
+  async registerPush(sub, label) {
+    const { error } = await this.client.rpc('register_push_subscription', { p_endpoint: sub.endpoint, p_p256dh: sub.keys.p256dh, p_auth: sub.keys.auth, p_user_agent: (globalThis.navigator && navigator.userAgent) || null, p_label: label || null });
+    if (error) throw wrap(error);
+  }
+  async removePush(endpoint) { const { error } = await this.client.from('push_subscriptions').delete().eq('endpoint', endpoint); if (error) throw wrap(error); }
+  async pushStatus() { const { data, error } = await this.client.rpc('household_push_status'); if (error) throw wrap(error); return data; }
+  async snoozeFeed() { const { data, error } = await this.client.rpc('snooze_feed_reminder'); if (error) throw wrap(error); return ms(data); }
+  async testPush() {
+    const { data, error } = await this.client.functions.invoke('send-feed-reminders', { body: { action: 'test' } });
+    if (error) throw wrap(error); return data;
   }
   async push(events) {
     const { data, error } = await this.client.from('events').upsert(events.map(toRow), { onConflict: 'id' }).select(); if (error) throw wrap(error);
