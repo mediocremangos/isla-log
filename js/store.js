@@ -1,5 +1,6 @@
 // Local-first store. Everything the UI shows comes from here; writes are applied locally at once and queued
 // (the "dirty" map) until the sync engine pushes them. Works the same in demo mode (nothing ever syncs).
+import { isHidden } from './model.js';
 import { uid } from './util.js';
 
 export const KEY = 'isla.v1';            // cloud mode
@@ -40,7 +41,7 @@ export class Store {
   get birth() { return this.state.household?.birth_at ?? null; }
   /** All non-deleted events, newest first. */
   list() {
-    if (!this._list) this._list = Object.values(this.state.events).filter(e => !e.deleted).sort((a, b) => b.start - a.start || b.createdAt - a.createdAt);
+    if (!this._list) this._list = Object.values(this.state.events).filter(e => !e.deleted && !isHidden(e)).sort((a, b) => b.start - a.start || b.createdAt - a.createdAt);
     return this._list;
   }
   all() { return Object.values(this.state.events); }
@@ -87,7 +88,7 @@ export class Store {
   }
   importBackup(text) {
     const b = JSON.parse(text);
-    if (b.format !== 'isla-log-backup' || !Array.isArray(b.events)) throw new Error('Not an Isla Log backup file.');
+    if (b.format !== 'isla-log-backup' || !Array.isArray(b.events)) throw new Error('Not a Snacktime backup file.');
     let n = 0; for (const e of b.events) if (!this.state.events[e.id]) { this.upsert({ ...e, hid: this.state.household?.id || e.hid }); n++; }
     return n;
   }

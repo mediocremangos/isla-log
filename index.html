@@ -2,10 +2,10 @@
 <html lang="en" data-theme="night">
 <head>
 <meta charset="utf-8">
-<title>Isla Log</title>
+<title>Snacktime</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#0d0e13">
-<meta name="color-scheme" content="dark light">
+<meta name="color-scheme" content="dark">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16.png">
@@ -17,16 +17,14 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Isla Log">
+<meta name="apple-mobile-web-app-title" content="Snacktime">
 <meta name="format-detection" content="telephone=no">
 <script>
-// Pick the theme before first paint so there is no bright flash at 3 AM.
+// Always dark. Night is the default; "red" (dim red) is the only other option. A previously saved light/auto setting is ignored.
 (function () {
-  var t = 'auto';
-  try { var raw = localStorage.getItem('isla.v1') || localStorage.getItem('isla.demo.v1') || '{}'; t = (JSON.parse(raw).settings || {}).theme || 'auto'; } catch (e) {}
-  var q = new URLSearchParams(location.search).get('theme'); if (q) t = q;
-  if (t === 'auto') { var h = new Date().getHours(); t = (h >= 19 || h < 7) ? 'night' : 'day'; }
-  else if (t === 'system') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
+  var t = 'night';
+  try { var raw = localStorage.getItem('isla.v1') || localStorage.getItem('isla.demo.v1') || '{}'; if ((JSON.parse(raw).settings || {}).theme === 'red') t = 'red'; } catch (e) {}
+  var q = new URLSearchParams(location.search).get('theme'); if (q === 'red') t = 'red';
   document.documentElement.setAttribute('data-theme', t);
 })();
 </script>

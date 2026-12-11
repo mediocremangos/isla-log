@@ -145,25 +145,25 @@ export function coverageStart(events) {
 export function computeAlerts(events, { birth, now = Date.now() } = {}) {
   const ev = events.filter(e => !e.deleted && e.start <= now + 5 * MIN);
   const age = ageInfo(birth, now), out = [];
-  const add = (id, level, title, body) => out.push({ id, level, title, body });
+  const add = (id, level, title, body, key = id, forever = false) => out.push({ id, level, title, body, key, forever });
   const fmt = ms => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   const hours = ms => { const h = ms / HOUR; return h >= 10 ? Math.round(h) + ' hours' : (Math.round(h * 10) / 10) + ' hours'; };
 
   // 1) Fever / temperature
   const temps = ev.filter(e => e.type === 'health' && e.data.kind === 'temp' && now - e.start <= DAY).sort(byStartDesc);
   const hot = temps.find(e => +e.data.temp_f >= FEVER_F);
-  if (hot) add('fever', 'danger', `Temperature ${hot.data.temp_f}°F (${fmt(hot.start)})`, `A temperature of ${FEVER_F}°F (38°C) or higher in a baby this young needs a call to your pediatrician right away (use the after-hours line at night). If you can't reach them, go to the ER.`);
+  if (hot) add('fever', 'danger', `Temperature ${hot.data.temp_f}°F (${fmt(hot.start)})`, `A temperature of ${FEVER_F}°F (38°C) or higher in a baby this young needs a call to your pediatrician right away (use the after-hours line at night). If you can't reach them, go to the ER.`, `fever:${hot.id}`);
   else {
     const latest = temps.find(e => now - e.start <= 6 * HOUR);
-    if (latest && +latest.data.temp_f < LOW_TEMP_F) add('low-temp', 'warn', `Low temperature ${latest.data.temp_f}°F`, 'Re-check, dress her warmly and do skin-to-skin. If it stays low or she seems sleepy or feeds poorly, call your pediatrician.');
+    if (latest && +latest.data.temp_f < LOW_TEMP_F) add('low-temp', 'warn', `Low temperature ${latest.data.temp_f}°F`, 'Re-check, dress her warmly and do skin-to-skin. If it stays low or she seems sleepy or feeds poorly, call your pediatrician.', `low-temp:${latest.id}`);
   }
 
   // 2) Gap since last feed
   const lf = lastFeed(ev, now);
   if (lf) {
     const gap = now - lf.start, lim = feedGapLimits(age.days);
-    if (gap >= lim.danger) add('feed-gap', 'danger', `${hours(gap)} since the last feed`, `Newborns need to eat at least every ${lim.warn / HOUR} hours (start of one feed to the start of the next). Wake her gently and offer a feed. If she won't wake or won't feed, call your pediatrician.`);
-    else if (gap >= lim.warn) add('feed-gap', 'warn', `${hours(gap)} since the last feed`, `Newborns usually feed every 2–3 hours. Time to offer a feed${age.days < 28 ? '; wake her if she is sleeping' : ''}.`);
+    if (gap >= lim.danger) add('feed-gap', 'danger', `${hours(gap)} since the last feed`, `Newborns need to eat at least every ${lim.warn / HOUR} hours (start of one feed to the start of the next). Wake her gently and offer a feed. If she won't wake or won't feed, call your pediatrician.`, `feed-gap:${lf.id}:danger`);
+    else if (gap >= lim.warn) add('feed-gap', 'warn', `${hours(gap)} since the last feed`, `Newborns usually feed every 2–3 hours. Time to offer a feed${age.days < 28 ? '; wake her if she is sleeping' : ''}.`, `feed-gap:${lf.id}:warn`);
   }
 
   // 3) Count-based checks need a full 24h of logging to be trustworthy
@@ -175,28 +175,28 @@ export function computeAlerts(events, { birth, now = Date.now() } = {}) {
     const wt = wetTarget(age.dayOfLife);
     if (s.diapers.wet < wt) {
       const level = partial ? 'info' : (s.diapers.wet === 0 && age.dayOfLife >= 3 ? 'danger' : 'warn');
-      add('wet', level, `${s.diapers.wet} wet diaper${s.diapers.wet === 1 ? '' : 's'} in the last 24h (goal ${wt}+)`, `On day ${age.dayOfLife} of life, expect at least ${wt} wet diapers a day. Too few can mean she isn't getting enough milk, so call your pediatrician if it stays low.${note}`);
+      add('wet', level, `${s.diapers.wet} wet diaper${s.diapers.wet === 1 ? '' : 's'} in the last 24h (goal ${wt}+)`, `On day ${age.dayOfLife} of life, expect at least ${wt} wet diapers a day. Too few can mean she isn't getting enough milk, so call your pediatrician if it stays low.${note}`, partial ? 'wet:partial' : `wet:d${age.dayOfLife}`, partial);
     }
-    if (!partial && age.dayOfLife >= 4 && s.diapers.dirty < dirtyTarget(age.dayOfLife)) add('dirty', 'warn', `${s.diapers.dirty} dirty diaper${s.diapers.dirty === 1 ? '' : 's'} in the last 24h (goal ${dirtyTarget(age.dayOfLife)}+)`, 'By day 4 expect about 3 or more yellow stools a day. Mention it to your pediatrician if this continues.');
-    if (!partial && age.days < 60 && s.feeds.count < FEEDS_PER_DAY.min) add('feed-count', 'warn', `${s.feeds.count} feed${s.feeds.count === 1 ? '' : 's'} in the last 24h`, `Newborns usually feed ${FEEDS_PER_DAY.min}–${FEEDS_PER_DAY.max} times a day. Offer feeds more often and let your pediatrician know if this continues.`);
+    if (!partial && age.dayOfLife >= 4 && s.diapers.dirty < dirtyTarget(age.dayOfLife)) add('dirty', 'warn', `${s.diapers.dirty} dirty diaper${s.diapers.dirty === 1 ? '' : 's'} in the last 24h (goal ${dirtyTarget(age.dayOfLife)}+)`, 'By day 4 expect about 3 or more yellow stools a day. Mention it to your pediatrician if this continues.', `dirty:d${age.dayOfLife}`);
+    if (!partial && age.days < 60 && s.feeds.count < FEEDS_PER_DAY.min) add('feed-count', 'warn', `${s.feeds.count} feed${s.feeds.count === 1 ? '' : 's'} in the last 24h`, `Newborns usually feed ${FEEDS_PER_DAY.min}–${FEEDS_PER_DAY.max} times a day. Offer feeds more often and let your pediatrician know if this continues.`, `feed-count:d${age.dayOfLife}`);
   }
 
   // 4) Stool color
   const recentStool = ev.filter(e => e.type === 'diaper' && e.data.color && now - e.start <= 2 * DAY).sort(byStartDesc);
   const bad = recentStool.find(e => /^(red|white)/i.test(e.data.color) || (/^black/i.test(e.data.color) && age.dayOfLife >= 5));
-  if (bad) add('stool-color', 'warn', `${bad.data.color} stool logged (${fmt(bad.start)})`, 'Red, white/gray (chalky) or still-black stools should be checked. Call your pediatrician today.');
+  if (bad) add('stool-color', 'warn', `${bad.data.color} stool logged (${fmt(bad.start)})`, 'Red, white/gray (chalky) or still-black stools should be checked. Call your pediatrician today.', `stool-color:${bad.id}`);
 
   // 5) Jaundice noted
   const jaun = ev.find(e => e.type === 'health' && e.data.kind === 'symptom' && /jaundice/i.test(e.data.symptom || '') && now - e.start <= 3 * DAY);
-  if (jaun) add('jaundice', 'warn', 'Jaundice noted', 'Call your pediatrician if the yellow color is spreading down the body, she is very sleepy or hard to wake, or she is feeding poorly or has few wet diapers.');
+  if (jaun) add('jaundice', 'warn', 'Jaundice noted', 'Call your pediatrician if the yellow color is spreading down the body, she is very sleepy or hard to wake, or she is feeding poorly or has few wet diapers.', `jaundice:${jaun.id}`);
 
   // 6) Weight loss from birth weight
   const wc = weightChange(ev, birth);
-  if (wc && wc.pct <= -10) add('weight', 'warn', `Weight is down ${Math.abs(wc.pct)}% from birth`, 'More than a 10% drop from birth weight needs a call to your pediatrician about feeding.');
+  if (wc && wc.pct <= -10) add('weight', 'warn', `Weight is down ${Math.abs(wc.pct)}% from birth`, 'More than a 10% drop from birth weight needs a call to your pediatrician about feeding.', `weight:${growthSeries(ev).filter(x => x.weight_oz).slice(-1)[0].id}`);
 
   // 7) Milk about to expire
   const soon = stashBags(ev, now).filter(b => b.status !== 'ok');
-  if (soon.length) add('stash', 'info', soon.some(b => b.status === 'expired') ? 'Expired milk in the stash' : `${soon.length} milk bag${soon.length > 1 ? 's' : ''} expiring within a day`, soon.some(b => b.status === 'expired') ? 'Throw out expired bags (see Pumping & milk).' : 'Use these first (see Pumping & milk).');
+  if (soon.length) add('stash', 'info', soon.some(b => b.status === 'expired') ? 'Expired milk in the stash' : `${soon.length} milk bag${soon.length > 1 ? 's' : ''} expiring within a day`, soon.some(b => b.status === 'expired') ? 'Throw out expired bags (see Pumping & milk).' : 'Use these first (see Pumping & milk).', `stash:${soon.map(b => b.id).sort().join(',')}:${soon.some(b => b.status === 'expired') ? 'expired' : 'soon'}`, true);
 
   return out.sort((a, b) => LEVEL[a.level] - LEVEL[b.level]);
 }
@@ -212,3 +212,40 @@ export function groupByDay(events, now = Date.now()) {
   return groups;
 }
 export { fmtWeight };
+
+/* ---------- alert dismissals ----------
+   A dismissal is an ordinary (hidden) log entry of type 'note' with data.dismiss = true, so it is stored, queued
+   offline and synced to the other parent exactly like every other entry. It is keyed by the alert INSTANCE
+   (alert.key = type + the triggering event / threshold / day), so a new trigger produces a new key and shows again.
+   "Don't show again" writes key `forever:<alert id>` instead. Undo / restore flips data.dismissed to false. */
+export const isDismissal = e => e.type === 'note' && !!e.data && e.data.dismiss === true;
+
+/** key -> the newest dismissal record for that key (only those still dismissed). */
+export function dismissalState(events) {
+  const latest = new Map();
+  for (const e of events) {
+    if (e.deleted || !isDismissal(e) || !e.data.key) continue;
+    const prev = latest.get(e.data.key);
+    if (!prev || (e.updatedAt || 0) >= (prev.updatedAt || 0)) latest.set(e.data.key, e);
+  }
+  for (const [k, e] of latest) if (e.data.dismissed === false) latest.delete(k);
+  return latest;
+}
+export const foreverKey = alertId => `forever:${alertId}`;
+
+/** Split alerts into the ones to show and the ones the parents dismissed. */
+export function splitDismissed(alerts, events) {
+  const st = dismissalState(events), visible = [], dismissed = [];
+  for (const a of alerts) {
+    const rec = st.get(a.key) || (a.forever ? st.get(foreverKey(a.id)) : null);
+    (rec ? dismissed : visible).push(rec ? { ...a, dismissedBy: rec.byName || null, dismissedAt: rec.updatedAt } : a);
+  }
+  return { visible, dismissed };
+}
+/** Dismissed records that no longer match a current alert are still listed (so they can be restored) — see dismissedList. */
+export function dismissedList(alerts, events) {
+  const st = dismissalState(events), byKey = new Map();
+  for (const a of alerts) { byKey.set(a.key, a); if (a.forever) byKey.set(foreverKey(a.id), a); }
+  return [...st.values()].map(rec => ({ key: rec.data.key, title: (byKey.get(rec.data.key) || {}).title || rec.data.title || 'Alert', current: byKey.has(rec.data.key), by: rec.byName || null, at: rec.updatedAt, forever: String(rec.data.key).startsWith('forever:') }))
+    .sort((a, b) => (b.at || 0) - (a.at || 0));
+}

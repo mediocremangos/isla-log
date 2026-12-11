@@ -16,7 +16,8 @@ export function makeEvent(type, fields = {}) {
 
 export const isBreast = e => e.type === 'feed' && e.data.kind === 'breast';
 export const isBottle = e => e.type === 'feed' && e.data.kind === 'bottle';
-export const live = events => events.filter(e => !e.deleted);
+export const isHidden = e => e.type === 'note' && !!e.data && e.data.dismiss === true;   // alert dismissals are stored as hidden notes
+export const live = events => events.filter(e => !e.deleted && !isHidden(e));
 export const ofType = (events, type) => events.filter(e => !e.deleted && e.type === type);
 export const byStartDesc = (a, b) => b.start - a.start || b.createdAt - a.createdAt;
 

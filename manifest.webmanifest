@@ -1,6 +1,6 @@
 {
-  "name": "Isla Log",
-  "short_name": "Isla Log",
+  "name": "Snacktime",
+  "short_name": "Snacktime",
   "description": "Shared newborn tracker: feeds, diapers, sleep, pumping, growth and more.",
   "start_url": "./index.html",
   "scope": "./",

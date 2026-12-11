@@ -1,4 +1,4 @@
-// Isla Log — boot, screens (auth / setup / onboarding), actions and the render loop.
+// Snacktime — boot, screens (auth / setup / onboarding), actions and the render loop.
 import { ctx, openSheet, closeSheet, toast, sheet, val, field, seg, wireSegs, applyWhen } from './ui.js';
 import { Store, KEY, DEMO_KEY } from './store.js';
 import { Sync } from './sync.js';
@@ -6,11 +6,28 @@ import { SupabaseRemote } from './remote-supabase.js';
 import { makeEvent, describe } from './model.js';
 import { esc, toLocalInput, fromLocalInput, fmtClock, fmtDur, HOUR, uid } from './util.js';
 import { openForm, saveForm, deleteEvent, timerToggle, timerSec, timerActive, refreshTimerWidget, parentNames } from './forms.js';
-import { homePage, timelinePage, summaryPage, morePage, growthPage, pumpPage, healthPage, doctorPage, milestonesPage, settingsPage, APP, VERSION } from './pages.js';
+import { dismissedPage, homePage, timelinePage, summaryPage, morePage, growthPage, pumpPage, healthPage, doctorPage, milestonesPage, settingsPage, APP, VERSION } from './pages.js';
 import { importCsvText } from './importer.js';
+import { dismissalState, foreverKey } from './logic.js';
+import { hashId } from './util.js';
+
+/* ----- alert dismissals: hidden 'note' entries, so they queue offline and sync to the other parent like any entry ----- */
+function setDismissed(key, on, emit = true) {
+  const id = hashId('dismiss|' + key), prev = store.get(id);
+  const ev = prev ? { ...prev, deleted: false, data: { ...prev.data, dismissed: on } } : makeEvent('note', { id, data: { dismiss: true, key, dismissed: on } });
+  if (emit) store.upsert(ev); else { const now = Date.now(); store.state.events[id] = { ...ev, hid: ev.hid || store.state.household?.id || null, by: ev.by || store.state.user?.id || null, byName: ev.byName || store.state.user?.name || null, updatedAt: now }; store.state.dirty[id] = true; }
+}
+function dismissAlert(key, title, forever) {
+  const id = hashId('dismiss|' + key), prev = store.get(id);
+  const ev = prev ? { ...prev, deleted: false, data: { ...prev.data, dismissed: true, title } } : makeEvent('note', { id, data: { dismiss: true, key, dismissed: true, title, forever: forever || undefined } });
+  store.upsert(ev); ctx.sync.sync();
+  toast(forever ? "Won't show this kind of note again" : 'Alert dismissed', () => { setDismissed(key, false); ctx.sync.sync(); });
+}
 
 const cfg = window.ISLA_CONFIG || {};
-const cloud = !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
+// ?demo=1 forces local demo mode (used for screenshots/tests) even when Supabase is configured; it uses the separate demo storage.
+const forceDemo = new URLSearchParams(location.search).get('demo') === '1';
+const cloud = !forceDemo && !!(cfg.supabaseUrl && cfg.supabaseAnonKey);
 const store = new Store(localStorage, cloud ? KEY : DEMO_KEY);
 store.state.mode = cloud ? 'cloud' : 'demo';
 ctx.store = store;
@@ -25,20 +42,16 @@ const $app = document.getElementById('app');
 const st = () => store.state;
 
 /* ---------- theme ---------- */
-export function resolveTheme(t, d = new Date()) {
-  if (t === 'auto') { const h = d.getHours(); return h >= 19 || h < 7 ? 'night' : 'day'; }
-  if (t === 'system') return matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
-  return ['day', 'night', 'red'].includes(t) ? t : 'night';
-}
+export function resolveTheme(t) { return t === 'red' ? 'red' : 'night'; }   // always dark: Night, or the optional Dim red
 function applyTheme() {
   const t = resolveTheme(st().settings.theme);
   if (document.documentElement.getAttribute('data-theme') !== t) document.documentElement.setAttribute('data-theme', t);
-  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = { day: '#f6f3ef', night: '#0d0e13', red: '#060000' }[t];
+  const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = { night: '#0d0e13', red: '#060000' }[t];
 }
 
 /* ---------- screens ---------- */
 const TABS = [['home', '🏠', 'Home'], ['timeline', '🕒', 'Timeline'], ['summary', '📊', 'Summary'], ['more', '☰', 'More']];
-const SUBS = { growth: growthPage, pump: pumpPage, health: healthPage, doctor: doctorPage, milestones: milestonesPage, settings: settingsPage };
+const SUBS = { growth: growthPage, pump: pumpPage, health: healthPage, doctor: doctorPage, milestones: milestonesPage, settings: settingsPage, dismissed: dismissedPage };
 
 function authScreen() {
   const up = ui.authMode === 'signup';
@@ -254,7 +267,12 @@ const ACTS = {
   'q-toggle': el => { const q = store.get(el.dataset.id); if (q) { store.upsert({ ...q, data: { ...q.data, done: true } }); ctx.sync.sync(); } },
   'stash-used': el => { const b = store.get(el.dataset.id); if (b) { store.upsert({ ...b, data: { ...b.data, remaining: 0 } }); closeSheet(true); ctx.sync.sync(); toast('Bag marked as used'); } },
   'toggle-alert': el => { ui.openAlerts = { ...(ui.openAlerts || {}), [el.dataset.id]: !(ui.openAlerts || {})[el.dataset.id] }; render(); },
-  'snooze-alert': el => { const sn = { ...(st().settings.snoozed || {}), [el.dataset.id]: Date.now() + 2 * HOUR }; store.setSettings({ snoozed: sn }); toast('Hidden for 2 hours'); },
+  'toggle-info': () => { ui.infoOpen = !ui.infoOpen; render(); },
+  'dismiss-demo': () => { store.setSettings({ demoBannerDismissed: true }); },
+  'dismiss-alert': el => dismissAlert(el.dataset.key, el.dataset.title, false),
+  'dismiss-forever': el => dismissAlert(foreverKey(el.dataset.id), el.dataset.title, true),
+  'restore-alert': el => { setDismissed(el.dataset.key, false); toast('Alert restored'); },
+  'restore-all-alerts': () => { for (const k of dismissalState(store.all()).keys()) setDismissed(k, false, false); store.emit('data'); ctx.sync.sync(); toast('All alerts restored'); },
   theme: el => { store.setSettings({ theme: el.dataset.t }); applyTheme(); },
   'copy-invite': async () => { try { await navigator.clipboard.writeText(st().household.invite_code); toast('Invite code copied'); } catch { toast('Code: ' + st().household.invite_code); } },
   'share-invite': async () => { const t = `Join ${st().household.baby_name}'s log in ${APP}. Create an account, choose "Join with a code", and enter: ${st().household.invite_code}`; try { await navigator.share({ text: t }); } catch { try { await navigator.clipboard.writeText(t); toast('Message copied'); } catch {} } },

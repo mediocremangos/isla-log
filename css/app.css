@@ -1,19 +1,19 @@
-/* Isla Log — soft, calm, big tap targets. Themes: day, night (default after dark), red (night-vision friendly). */
+/* Snacktime — always dark. Themes: night (default) and red (dim red, night-vision friendly). */
 :root {
-  --bg: #f6f3ef; --surface: #ffffff; --surface2: #efeae4; --text: #2a2833; --muted: #77738a; --line: #e4ded7;
-  --primary: #7a6af2; --on-primary: #fff; --danger: #d6455d; --warn: #c9821a; --info: #3d7fd1; --ok: #3a9a6a;
-  --c-feed: #f2956b; --c-diaper: #3fb5a3; --c-sleep: #7a86f2; --c-pump: #e87fa8; --c-health: #e8b03d; --c-growth: #6cc080; --c-visit: #5aa4ee; --c-mile: #b27ae8;
-  --on-c: #1d1b24; --shadow: 0 6px 24px rgba(60, 40, 20, .10); --radius: 22px; --tab-h: 64px;
+  --bg: #0d0e13; --surface: #171923; --surface2: #202331; --text: #d9d7e3; --muted: #9b98ac; --line: #2a2d3b;
+  --primary: #9b8cff; --on-primary: #14121f; --danger: #ff7389; --warn: #e8b05a; --info: #7db4f5; --ok: #6fcf9a;
+  --c-feed: #d98a68; --c-diaper: #4aa89b; --c-sleep: #7f88e0; --c-pump: #cf7ea0; --c-health: #cfa44f; --c-growth: #6bb27d; --c-visit: #5f9fdc; --c-mile: #a583d6;
+  --on-c: #0d0e13; --shadow: 0 6px 24px rgba(0, 0, 0, .45); --radius: 22px; --tab-h: 64px;
   --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px);
 }
 [data-theme=night] {
-  --bg: #0d0e13; --surface: #171923; --surface2: #202331; --text: #d9d7e3; --muted: #8d8a9d; --line: #2a2d3b;
+  --bg: #0d0e13; --surface: #171923; --surface2: #202331; --text: #d9d7e3; --muted: #9b98ac; --line: #2a2d3b;
   --primary: #9b8cff; --on-primary: #14121f; --danger: #ff7389; --warn: #e8b05a; --info: #7db4f5; --ok: #6fcf9a;
   --c-feed: #d98a68; --c-diaper: #4aa89b; --c-sleep: #7f88e0; --c-pump: #cf7ea0; --c-health: #cfa44f; --c-growth: #6bb27d; --c-visit: #5f9fdc; --c-mile: #a583d6;
   --on-c: #0d0e13; --shadow: 0 6px 24px rgba(0, 0, 0, .45);
 }
 [data-theme=red] {
-  --bg: #060000; --surface: #120404; --surface2: #1c0808; --text: #d4604f; --muted: #8a3d33; --line: #2c0e0c;
+  --bg: #060000; --surface: #120404; --surface2: #1c0808; --text: #d4604f; --muted: #cf5e48; --line: #2c0e0c;
   --primary: #d9503c; --on-primary: #060000; --danger: #ff6a55; --warn: #d9803c; --info: #c9604f; --ok: #c9704f;
   --c-feed: #b94a36; --c-diaper: #a64030; --c-sleep: #94382c; --c-pump: #b04a40; --c-health: #b8573a; --c-growth: #9c4232; --c-visit: #a8453a; --c-mile: #9c3b3b;
   --on-c: #060000; --shadow: 0 6px 24px rgba(0, 0, 0, .7);
@@ -130,3 +130,14 @@ input[type=datetime-local] { min-width: 0; }
 svg.chart { width: 100%; height: auto; display: block; } svg.chart text { fill: var(--muted); font-size: 11px; } svg.chart .grid { stroke: var(--line); stroke-width: 1; } svg.chart .ln { fill: none; stroke: var(--c-growth); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; } svg.chart .pt { fill: var(--c-growth); }
 img.ph { width: 100%; border-radius: 14px; margin-top: 8px; display: block; max-height: 300px; object-fit: cover; }
 .hold { text-align: center; padding: 30px 0; color: var(--muted); }
+
+/* alert dismiss + collapsed info notes */
+.linkbtn { color: var(--primary); font-weight: 700; font-size: 14px; padding: 8px 2px; text-align: left; }
+.dismissed-link { display: block; margin: -2px 2px 8px; font-size: 13px; }
+.abody .linkbtn { margin-top: 6px; font-size: 13.5px; }
+.infoline { display: flex; align-items: center; background: var(--surface); border: 1.5px solid var(--line); border-radius: 14px; padding: 0 12px; margin-bottom: 8px; min-height: 44px; font-size: 14px; color: var(--text); }
+.infoline .chev { color: var(--muted); font-size: 12px; }
+.infoline button { min-height: 44px; width: 100%; }
+.demo .x { color: var(--muted); font-size: 22px; width: 36px; height: 36px; flex: none; }
+.alert .ahead { padding-right: 48px; }
+.alert .x { color: var(--muted); }

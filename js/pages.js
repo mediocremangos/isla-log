@@ -2,13 +2,13 @@
 import { ctx } from './ui.js';
 import { esc, fmtTime, fmtAgo, fmtDur, fmtDateShort, dayLabel, toLocalInput, DAY, HOUR, MIN, startOfDay, round1 } from './util.js';
 import { describe, TYPE_ICON, TYPE_LABEL, ofType, byStartDesc, fmtWeight } from './model.js';
-import { ageInfo, computeAlerts, lastFeed, nextSide, sleepStatus, last24h, weekSummary, wetTarget, dirtyTarget, FEEDS_PER_DAY, groupByDay, stashBags, growthSeries, DISCLAIMER, wakeWindow, weightChange, summarize } from './logic.js';
+import { dismissalState, splitDismissed, dismissedList, ageInfo, computeAlerts, lastFeed, nextSide, sleepStatus, last24h, weekSummary, wetTarget, dirtyTarget, FEEDS_PER_DAY, groupByDay, stashBags, growthSeries, DISCLAIMER, wakeWindow, weightChange, summarize } from './logic.js';
 import { timerSec, timerActive } from './forms.js';
 import { fmtClock } from './util.js';
 
 const S = () => ctx.store, st = () => ctx.store.state;
-export const APP = 'Isla Log';
-export const VERSION = '1.0.0';
+export const APP = 'Snacktime';
+export const VERSION = '1.1.0';
 
 /* ----- shared bits ----- */
 function meta(e, now) {
@@ -22,15 +22,30 @@ export function item(e, now = Date.now(), withDay = false) {
   const d = e.data || {}; const sub = e.type === 'milestone' && d.text ? `<br><span class="m">${esc(d.text)}</span>` : '';
   return `<button class="item" data-act="edit-event" data-id="${e.id}"><span class="dot ${e.type}">${TYPE_ICON[e.type]}</span><span class="grow"><span class="t">${esc(describe(e))}</span><br><span class="m">${withDay ? dayLabel(e.start, now) + ' · ' : ''}${meta(e, now)}</span>${sub}</span>${e.type === 'health' && d.kind === 'temp' && d.temp_f >= 100.4 ? '<span class="tag bad">fever</span>' : ''}</button>`;
 }
-const alertHtml = (a, closable, forceOpen) => {
+const alertHtml = (a, forceOpen) => {
   const open = a.level === 'danger' || forceOpen || (ctx.ui.openAlerts || {})[a.id];
   const call = a.level === 'danger' ? (st().settings.pediPhone ? `<a class="call" href="tel:${esc(st().settings.pediPhone)}">📞 Call the pediatrician</a>` : '<span class="call">📞 Call the pediatrician now</span>') : '';
-  return `<div class="alert ${a.level} ${open ? 'open' : ''}" data-alert="${a.id}"><button class="ahead" data-act="toggle-alert" data-id="${a.id}"><span class="ic">${a.level === 'danger' ? '🚨' : a.level === 'warn' ? '⚠️' : 'ℹ️'}</span><b class="grow">${esc(a.title)}</b>${a.level === 'danger' ? '' : `<span class="chev">${open ? '▴' : '▾'}</span>`}</button>${closable && a.level !== 'danger' ? `<button class="x" data-act="snooze-alert" data-id="${a.id}" aria-label="Hide for 2 hours">×</button>` : ''}${open ? `<div class="abody"><p>${esc(a.body)}</p>${call}</div>` : ''}</div>`;
+  const k = esc(a.key);
+  return `<div class="alert ${a.level} ${open ? 'open' : ''}" data-alert="${a.id}" data-key="${k}"><button class="ahead" data-act="toggle-alert" data-id="${a.id}"><span class="ic">${a.level === 'danger' ? '🚨' : a.level === 'warn' ? '⚠️' : 'ℹ️'}</span><b class="grow">${esc(a.title)}</b>${a.level === 'danger' ? '' : `<span class="chev">${open ? '▴' : '▾'}</span>`}</button><button class="x" data-act="dismiss-alert" data-key="${k}" data-title="${esc(a.title)}" aria-label="Dismiss this alert">×</button>${open ? `<div class="abody"><p>${esc(a.body)}</p>${call}${a.forever ? `<button class="linkbtn" data-act="dismiss-forever" data-id="${a.id}" data-title="${esc(a.title)}">Don't show this kind of note again</button>` : ''}</div>` : ''}</div>`;
 };
-export function visibleAlerts(now) {
-  const h = st().household; if (!h) return [];
-  const snooze = st().settings.snoozed || {};
-  return computeAlerts(S().all(), { birth: h.birth_at, now }).filter(a => a.level === 'danger' || !(snooze[a.id] > now));
+const dismissedLink = n => (n ? `<button class="linkbtn dismissed-link" data-act="goto" data-sub="dismissed">${n} dismissed alert${n === 1 ? '' : 's'} · show</button>` : '');
+/** All current alerts split into visible / dismissed (dismissals are shared by both parents). */
+export function alertState(now) {
+  const h = st().household; if (!h) return { visible: [], dismissed: [] };
+  return splitDismissed(computeAlerts(S().all(), { birth: h.birth_at, now }), S().all());
+}
+export function visibleAlerts(now) { return alertState(now).visible; }
+/** Home: warnings and dangers as cards; low-priority info notes collapse into one line. */
+function homeAlerts(now) {
+  const { visible, dismissed } = alertState(now);
+  const main = visible.filter(a => a.level !== 'info'), info = visible.filter(a => a.level === 'info');
+  const openInfo = !!ctx.ui.infoOpen;
+  let html = main.map(a => alertHtml(a)).join('');
+  if (info.length) {
+    html += `<div class="infoline" data-infoline><button class="grow" data-act="toggle-info" style="text-align:left;display:flex;gap:8px;align-items:center"><span>ℹ️</span><span class="grow">${info.length} note${info.length === 1 ? '' : 's'}: ${esc(info[0].title)}${info.length > 1 ? ' …' : ''}</span><span class="chev">${openInfo ? '▴' : '▾'}</span></button></div>`;
+    if (openInfo) html += info.map(a => alertHtml(a, true)).join('');
+  }
+  return html + dismissedLink(dismissed.length);
 }
 const kpi = (n, label, bar) => `<div class="kpi"><div class="n">${n}</div><div class="l">${label}</div>${bar ? `<div class="bar"><i class="${bar.pct < 100 ? 'low' : ''}" style="width:${Math.min(100, bar.pct)}%"></i></div>` : ''}</div>`;
 const header = (title, sub, extra = '') => `<div class="top"><div class="ttl"><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div>${extra}</div>`;
@@ -47,7 +62,6 @@ const avatar = () => `<span class="avatar" data-act="goto-settings">${esc((st().
 /* ----- HOME ----- */
 export function homePage(now = Date.now()) {
   const h = st().household, events = S().all(), live = S().list(), age = ageInfo(h.birth_at, now);
-  const alerts = visibleAlerts(now);
   const lf = lastFeed(events, now), ns = nextSide(events, now), ss = sleepStatus(events, h.birth_at, now), s = last24h(events, now);
   const ld = live.find(e => e.type === 'diaper' && e.start <= now);
   const t = st().timers.feed, run = timerActive(t);
@@ -56,9 +70,10 @@ export function homePage(now = Date.now()) {
   const sleepV = ss.sleeping ? `Asleep ${fmtDur(ss.sleepMs)}` : ss.awakeMs != null ? `Awake ${fmtDur(ss.awakeMs)}` : '—';
   const sleepS = ss.sleeping ? `since ${fmtTime(ss.since)}` : ss.state === 'over' ? `Past the usual ${w0}–${w1} min window: nap soon` : ss.state === 'soon' ? `Wake window ${w0}–${w1} min: wind down soon` : ss.state === 'ok' ? `Usual wake window ${w0}–${w1} min` : 'Log a sleep to see wake windows';
   const lastFeedDesc = lf ? (lf.data.kind === 'bottle' ? `${lf.data.oz} oz bottle` : 'breast') : '';
-  return `${st().mode === 'demo' ? '<div class="demo">Demo mode: entries stay on this phone and are not shared. Connect Supabase in config.js to share with a partner.</div>' : ''}
+  const demoBanner = st().mode === 'demo' && !st().settings.demoBannerDismissed ? '<div class="demo row"><span class="grow">Demo mode: entries stay on this phone and are not shared.</span><button class="x" data-act="dismiss-demo" aria-label="Dismiss demo notice">×</button></div>' : '';
+  return `${demoBanner}
   <div class="top"><div class="ttl"><h1>${esc(h.baby_name)}</h1><div class="sub">${age.label}</div></div>${syncChip()}${avatar()}</div>
-  ${alerts.map(a => alertHtml(a, true)).join('')}
+  ${homeAlerts(now)}
   <div class="grid3" style="margin-bottom:12px">
     <div class="stat feed"><div class="k">Last feed</div><div class="v">${lf ? fmtAgo(lf.start, now) : '—'}</div><div class="s">${lf ? lastFeedDesc + ' · ' : ''}${ns.side ? 'next: ' + (ns.side === 'L' ? 'Left' : 'Right') : 'next: either'}</div></div>
     <div class="stat diaper"><div class="k">Diaper</div><div class="v">${ld ? fmtAgo(ld.start, now) : '—'}</div><div class="s">24h: ${s.diapers.wet} wet · ${s.diapers.dirty} dirty</div></div>
@@ -103,12 +118,13 @@ export function timelinePage(now = Date.now()) {
 
 /* ----- SUMMARY ----- */
 export function summaryPage(now = Date.now()) {
-  const h = st().household, events = S().all(), age = ageInfo(h.birth_at, now), s = last24h(events, now), alerts = visibleAlerts(now);
+  const h = st().household, events = S().all(), age = ageInfo(h.birth_at, now), s = last24h(events, now), _alerts = alertState(now), alerts = _alerts.visible;
   const wt = wetTarget(age.dayOfLife), dt = dirtyTarget(age.dayOfLife), wk = weekSummary(events, now);
   const by = {}; S().list().filter(e => now - e.start <= DAY && e.start <= now && ['feed', 'diaper', 'sleep', 'pump', 'health'].includes(e.type)).forEach(e => { const n = e.byName || 'Unknown'; by[n] = (by[n] || 0) + 1; });
   const bars = (key, fmt, cls) => { const vals = wk.map(d => key(d)), max = Math.max(1, ...vals); return `<div class="bars ${cls}">${wk.map((d, i) => `<div class="b"><em>${fmt(vals[i])}</em><i style="height:${Math.max(3, vals[i] / max * 78)}px"></i><span>${i === 6 ? 'Today' : d.label.split(',')[0].slice(0, 3)}</span></div>`).join('')}</div>`; };
   return `${header('Summary', `Last 24 hours · day ${age.dayOfLife} of life`, syncChip())}
-  ${alerts.length ? alerts.map(a => alertHtml(a, false, true)).join('') : '<div class="alert info" data-alert="none"><span class="ic">✅</span><div class="grow"><b>No alerts right now</b><p>Wet diapers, feeds and temperatures all look on track.</p></div></div>'}
+  ${alerts.length ? alerts.map(a => alertHtml(a, true)).join('') : '<div class="alert info" data-alert="none"><div class="ahead"><span class="ic">✅</span><b class="grow">No alerts right now</b></div><div class="abody"><p>Wet diapers, feeds and temperatures all look on track.</p></div></div>'}
+  ${dismissedLink(_alerts.dismissed.length)}
   <div class="card"><h3>Last 24 hours</h3><div class="kpis" data-summary24>
     ${kpi(s.feeds.count, `feeds · ${s.feeds.breast} breast, ${s.feeds.bottle} bottle`)}
     ${kpi(s.feeds.breastSec ? fmtDur(s.feeds.breastSec * 1000) : '0m', 'time at the breast')}
@@ -181,7 +197,7 @@ export function doctorPage(now = Date.now()) {
   const qs = ofType(S().all(), 'question').sort(byStartDesc), open = qs.filter(q => !q.data.done), done = qs.filter(q => q.data.done), visits = ofType(S().all(), 'visit').sort(byStartDesc);
   const nextV = visits.map(v => v.data.next).filter(n => n && n > now).sort()[0];
   return `${sub('Doctor visits')}
-  ${nextV ? `<div class="alert info"><span class="ic">📅</span><div class="grow"><b>Next visit ${dayLabel(nextV, now)}</b></div></div>` : ''}
+  ${nextV && !dismissalState(S().all()).has(`visit:${nextV}`) ? `<div class="alert info" data-alert="next-visit"><button class="ahead"><span class="ic">📅</span><b class="grow">Next visit ${dayLabel(nextV, now)}</b></button><button class="x" data-act="dismiss-alert" data-key="visit:${nextV}" data-title="Next doctor visit" aria-label="Dismiss">×</button></div>` : ''}
   <div class="card"><h3>Questions for the next visit</h3><div class="list">${open.map(q => `<div class="item"><button class="dot question" style="background:var(--surface2)" data-act="q-toggle" data-id="${q.id}" aria-label="Mark asked">○</button><button class="grow" style="text-align:left" data-act="edit-event" data-id="${q.id}"><span class="t">${esc(q.data.text)}</span><br><span class="m">${esc(q.byName || '')}</span></button></div>`).join('') || '<div class="hold" style="padding:10px">Jot questions here as they come up.</div>'}</div>
   <button class="btn block" style="margin-top:8px" data-act="open-form" data-type="question">+ Add a question</button>${done.length ? `<p class="small muted" style="margin-top:10px">Asked: ${done.slice(0, 5).map(q => esc(q.data.text)).join(' · ')}</p>` : ''}</div>
   <div class="row" style="margin:4px 0 8px"><div class="sec grow" style="margin:0">Visits</div><button class="btn primary sm" data-act="open-form" data-type="visit">+ Add visit</button></div>
@@ -196,6 +212,17 @@ export function milestonesPage(now = Date.now()) {
 }
 
 /* ----- settings ----- */
+function alertsSettings(s) {
+  const list = dismissedList(computeAlerts(S().all(), { birth: s.household.birth_at, now: Date.now() }), S().all());
+  return `<div class="card"><h3>Alerts</h3><p class="small muted">${list.length ? `${list.length} dismissed alert${list.length === 1 ? '' : 's'}. Restore one to see it again (both parents see the change).` : 'No dismissed alerts. Tap the × on an alert to clear it.'}</p><button class="btn block" style="margin-top:8px" data-act="goto" data-sub="dismissed">Show dismissed alerts${list.length ? ` (${list.length})` : ''}</button></div>`;
+}
+export function dismissedPage(now = Date.now()) {
+  const list = dismissedList(computeAlerts(S().all(), { birth: st().household.birth_at, now }), S().all());
+  return `${sub('Dismissed alerts')}
+  <div class="card list">${list.map(d => `<div class="item"><span class="grow"><span class="t">${esc(d.title)}</span><br><span class="m">${d.forever ? 'Turned off for good · ' : ''}${d.by ? 'Dismissed by ' + esc(d.by) + ' · ' : ''}${d.at ? fmtDateShort(d.at) + ' ' + fmtTime(d.at) : ''}${d.current ? '' : ' · no longer active'}</span></span><button class="btn sm" data-act="restore-alert" data-key="${esc(d.key)}">Restore</button></div>`).join('') || '<div class="hold">Nothing dismissed.</div>'}</div>
+  ${list.length > 1 ? '<button class="btn block" data-act="restore-all-alerts">Restore all</button>' : ''}
+  <p class="small muted" style="margin:8px 2px">A dismissed alert comes back on its own if something new triggers it, like a new high temperature, a longer gap between feeds, or a new day with too few wet diapers.</p>`;
+}
 export function settingsPage() {
   const s = st(), h = s.household, cloud = s.mode === 'cloud', th = s.settings.theme;
   const members = s.members.length ? s.members : [{ display_name: s.user?.name || 'You' }];
@@ -212,8 +239,9 @@ export function settingsPage() {
       : `<p class="small muted">Demo mode: this phone only. To share live with a partner, add your Supabase URL and key in config.js. Then each parent signs in on their own phone.</p>
     ${(s.settings.demoNames || []).length > 1 ? `<div class="seg" style="margin-top:10px">${s.settings.demoNames.map(n => `<button data-act="demo-user" data-name="${esc(n)}" class="${s.user?.name === n ? 'on' : ''}">I'm ${esc(n)}</button>`).join('')}</div><p class="small muted">(Demo only: switch who is logging, to test "logged by".)</p>` : ''}`}</div>
   <div class="card"><h3>Pediatrician</h3><label class="f"><span>Phone number (so alerts can dial it)</span><input type="tel" data-set="pedi" value="${esc(s.settings.pediPhone || '')}" placeholder="(208) 555-0123"></label></div>
-  <div class="card"><h3>Display</h3><div class="seg" data-theme-seg>${[['auto', 'Auto'], ['day', 'Day'], ['night', 'Night'], ['red', 'Dim red']].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <p class="small muted">Auto switches to Night from 7 PM to 7 AM. Dim red keeps your eyes adjusted for 3 AM feeds.</p></div>
+  ${alertsSettings(s)}
+  <div class="card"><h3>Display</h3><div class="seg" data-theme-seg>${[['night', 'Night'], ['red', 'Dim red']].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${(th === 'red' ? 'red' : 'night') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <p class="small muted">${APP} is always dark, which is easy on the eyes at night. Dim red keeps your eyes adjusted for 3 AM feeds.</p></div>
   <div class="card"><h3>Data</h3>
     <label class="f"><span>Import a CSV log (timestamp_mt, type, details, logged_by, notes)</span><input type="file" id="csvfile" accept=".csv,text/csv"></label>
     <label class="f row"><input type="checkbox" id="csvexpand" style="width:24px;height:24px"><span style="margin:0;font-size:14px;color:var(--text)">Also create untimed diaper entries from "N wet / N dirty" summary rows</span></label>

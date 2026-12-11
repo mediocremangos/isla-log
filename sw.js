@@ -1,6 +1,6 @@
-// Isla Log service worker: precache the app shell, then stale-while-revalidate so it opens instantly and offline.
+// Snacktime service worker: precache the app shell, then stale-while-revalidate so it opens instantly and offline.
 // Bump VERSION whenever you deploy changes so installed copies refresh.
-const VERSION = 'isla-log-v1.0.0';
+const VERSION = 'snacktime-v1.1.0';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'config.js', 'css/app.css',
   'js/app.js', 'js/ui.js', 'js/forms.js', 'js/pages.js', 'js/store.js', 'js/sync.js', 'js/remote-supabase.js',
