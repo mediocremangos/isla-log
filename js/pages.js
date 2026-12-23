@@ -2,13 +2,13 @@
 import { ctx } from './ui.js';
 import { esc, fmtTime, fmtAgo, fmtDur, fmtDateShort, dayLabel, toLocalInput, DAY, HOUR, MIN, startOfDay, round1 } from './util.js';
 import { describe, iconFor, diaperKind, TYPE_ICON, TYPE_LABEL, ofType, byStartDesc, fmtWeight } from './model.js';
-import { feedDue, reminderText, fmtMinutes, dismissalState, splitDismissed, dismissedList, ageInfo, computeAlerts, lastFeed, nextSide, sleepStatus, last24h, weekSummary, wetTarget, dirtyTarget, FEEDS_PER_DAY, groupByDay, stashBags, growthSeries, DISCLAIMER, wakeWindow, weightChange, summarize } from './logic.js';
+import { vitaminDStatus, fmtHM, feedDue, reminderText, fmtMinutes, dismissalState, splitDismissed, dismissedList, ageInfo, computeAlerts, lastFeed, nextSide, sleepStatus, last24h, weekSummary, wetTarget, dirtyTarget, FEEDS_PER_DAY, groupByDay, stashBags, growthSeries, DISCLAIMER, wakeWindow, weightChange, summarize } from './logic.js';
 import { timerSec, timerActive } from './forms.js';
 import { fmtClock } from './util.js';
 
 const S = () => ctx.store, st = () => ctx.store.state;
 export const APP = 'Snacktime';
-export const VERSION = '1.2.2';
+export const VERSION = '1.3.0';
 
 /* ----- shared bits ----- */
 function meta(e, now) {
@@ -35,6 +35,18 @@ export function alertState(now) {
   return splitDismissed(computeAlerts(S().all(), { birth: h.birth_at, now }), S().all());
 }
 export function visibleAlerts(now) { return alertState(now).visible; }
+export const vitdSettings = () => { const v = st().settings.vitd || {}; return { enabled: v.enabled !== false, time: v.time || '10:00' }; };
+function vitdTile(now) {
+  const v = vitaminDStatus(S().all(), vitdSettings(), now);
+  return `<button class="tile vitdtile ${v.loggedToday ? 'done' : ''}" data-act="vitd" data-vitdtile><span class="e">☀️</span>Vitamin D<small data-vitd-status>${v.loggedToday ? '✓ Today · ' + fmtTime(v.last.start) : 'tap when given'}</small></button>`;
+}
+/** Home: "Vitamin D drops due" banner with a one-tap "Gave it" button. */
+export function vitdBanner(now) {
+  const v = vitaminDStatus(S().all(), vitdSettings(), now);
+  if (!v.due) return '';
+  const lastTxt = v.last ? `Last given ${dayLabel(v.last.start, now).toLowerCase() === 'yesterday' ? 'yesterday' : dayLabel(v.last.start, now)} ${fmtTime(v.last.start)}.` : 'None logged yet.';
+  return `<div class="alert warn open vitdbanner" data-vitd-banner><div class="ahead"><span class="ic">☀️</span><b class="grow">Vitamin D drops due</b></div><div class="abody"><p>${esc(st().household.baby_name)} hasn't had today's Vitamin D drops yet. ${esc(lastTxt)}</p><button class="btn primary" data-act="vitd">✓ Gave it</button></div></div>`;
+}
 /** Home: a feed is due (3h after the start of the last feed by default). Has the Snooze button the notification opens to. */
 export const DUE_WINDOW = 90 * MIN;          // stop nagging this long after the due time
 export function dueCard(now) {
@@ -83,7 +95,7 @@ export function homePage(now = Date.now()) {
   const demoBanner = st().mode === 'demo' && !st().settings.demoBannerDismissed ? '<div class="demo row"><span class="grow">Demo mode: entries stay on this phone and are not shared.</span><button class="x" data-act="dismiss-demo" aria-label="Dismiss demo notice">×</button></div>' : '';
   return `${demoBanner}
   <div class="top"><div class="ttl"><h1>${esc(h.baby_name)}</h1><div class="sub">${age.label}</div></div>${syncChip()}${avatar()}</div>
-  ${dueCard(now)}${homeAlerts(now)}
+  ${dueCard(now)}${vitdBanner(now)}${homeAlerts(now)}
   <div class="grid3" style="margin-bottom:12px">
     <div class="stat feed"><div class="k">Last feed</div><div class="v">${lf ? fmtAgo(lf.start, now) : '—'}</div><div class="s">${lf ? lastFeedDesc + ' · ' : ''}${ns.side ? 'next: ' + (ns.side === 'L' ? 'Left' : 'Right') : 'next: either'}</div></div>
     <div class="stat diaper"><div class="k">Diaper</div><div class="v">${ld ? fmtAgo(ld.start, now) : '—'}</div><div class="s">24h: ${s.diapers.wet} wet · ${s.diapers.dirty} dirty</div></div>
@@ -98,10 +110,11 @@ export function homePage(now = Date.now()) {
     <button class="big dirty" data-act="diaper-quick" data-kind="dirty"><span class="e">💩</span>Dirty</button>
     <button class="big both" data-act="diaper-quick" data-kind="both"><span class="e">💧💩</span>Both</button>
   </div>
-  <div class="grid3">
+  <div class="grid4">
     <button class="tile" data-act="open-form" data-type="pump"><span class="e">🥛</span>Pump</button>
     <button class="tile" data-act="open-form" data-type="health"><span class="e">🌡️</span>Temp / meds</button>
     <button class="tile" data-act="open-form" data-type="milestone"><span class="e">📝</span>Note / photo</button>
+    ${vitdTile(now)}
   </div>
   <div class="sec">Today at a glance · last 24 hours</div>
   <div class="card"><div class="kpis">
@@ -246,6 +259,13 @@ export function dismissedPage(now = Date.now()) {
   ${list.length > 1 ? '<button class="btn block" data-act="restore-all-alerts">Restore all</button>' : ''}
   <p class="small muted" style="margin:8px 2px">A dismissed alert comes back on its own if something new triggers it, like a new high temperature, a longer gap between feeds, or a new day with too few wet diapers.</p>`;
 }
+function vitdSettingsCard() {
+  const v = vitdSettings();
+  return `<div class="card" data-vitd-settings><h3>Vitamin D reminder</h3>
+    <label class="f row"><input type="checkbox" data-set="vitdon" style="width:24px;height:24px" ${v.enabled ? 'checked' : ''}><span style="margin:0;font-size:14px;color:var(--text)">Remind us about daily Vitamin D drops</span></label>
+    <label class="f"><span>Remind at</span><input type="time" data-set="vitdtime" value="${esc(v.time)}" ${v.enabled ? '' : 'disabled'}></label>
+    <p class="small muted">Default ${fmtHM('10:00')}. The reminder shows on Home until today's drops are logged, and never before this time or after they've been given today. This setting is kept on this phone, so each parent sets it on their own phone.</p></div>`;
+}
 function reminderSettings(s, h) {
   const cloud = s.mode === 'cloud', p = ctx.ui.push || {}, iv = h.feed_interval_min || 180, snz = h.snooze_enabled !== false;
   const opts = [...new Set([90, 120, 150, 165, 180, 195, 210, 240, iv])].sort((a, b) => a - b);
@@ -286,6 +306,7 @@ export function settingsPage() {
   <div class="card"><h3>Pediatrician</h3><label class="f"><span>Phone number (so alerts can dial it)</span><input type="tel" data-set="pedi" value="${esc(s.settings.pediPhone || '')}" placeholder="(208) 555-0123"></label></div>
   ${alertsSettings(s)}
   ${reminderSettings(s, h)}
+  ${vitdSettingsCard()}
   <div class="card"><h3>Display</h3><div class="seg" data-theme-seg>${[['night', 'Night'], ['red', 'Dim red']].map(([k, l]) => `<button data-act="theme" data-t="${k}" class="${(th === 'red' ? 'red' : 'night') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <p class="small muted">${APP} is always dark, which is easy on the eyes at night. Dim red keeps your eyes adjusted for 3 AM feeds.</p></div>
   <div class="card"><h3>Data</h3>

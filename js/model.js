@@ -28,6 +28,7 @@ export function diaperKind(e) {
 /** The icon for one entry in a list. Diapers get their own icon per kind (wet / dirty / both); every other type uses its category icon. */
 export function iconFor(e) {
   if (e.type === 'diaper') return DIAPER_ICON[diaperKind(e)] || TYPE_ICON.diaper;
+  if (e.type === 'health' && e.data && (e.data.kind === 'vitd' || e.data.vitamin_d === true)) return '☀️';
   return TYPE_ICON[e.type] || '•';
 }
 export const isBreast = e => e.type === 'feed' && e.data.kind === 'breast';

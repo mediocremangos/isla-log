@@ -310,3 +310,41 @@ export function sleepEndsForEntry(events, entry, now = Date.now()) {
 export function sleepEndsForTimerStart(events, now = Date.now()) {
   return openSleeps(events).map(s => ({ ...s, end: Math.max(s.start, now) }));
 }
+
+/* ---------- Vitamin D drops: one-tap logging + daily reminder ---------- */
+export const VITD_DEFAULT_TIME = '10:00';       // local time (America/Boise)
+
+/** A Vitamin D entry. The app has always stored these as health entries with data.kind = 'vitd' (forms, CSV import);
+ *  data.vitamin_d = true and a name containing "vitamin d" are accepted too. */
+export function isVitaminD(e) {
+  if (!e || e.deleted || e.type !== 'health' || !e.data) return false;
+  return e.data.kind === 'vitd' || e.data.vitamin_d === true || /vitamin\s*d/i.test(e.data.name || '');
+}
+export const vitaminDEvent = (now = Date.now()) => ({ type: 'health', start: now, end: null, data: { kind: 'vitd', name: 'Vitamin D', dose: '400 IU', vitamin_d: true } });
+
+/** Newest non-deleted Vitamin D log (by start time), or null. */
+export function lastVitaminD(events, now = Date.now()) {
+  return events.filter(e => isVitaminD(e) && e.start <= now + 5 * MIN).sort(byStartDesc)[0] || null;
+}
+
+/** "10:00" -> minutes after midnight (falls back to 10:00). */
+export function parseHM(s) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(s || '')); if (!m) return 600;
+  const h = +m[1], mi = +m[2]; return h > 23 || mi > 59 ? 600 : h * 60 + mi;
+}
+export const fmtHM = s => { const m = parseHM(s); const h = Math.floor(m / 60), mi = m % 60; return `${((h + 11) % 12) + 1}:${String(mi).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+
+/**
+ * Is the Vitamin D reminder due? settings: { enabled (default true), time "HH:MM" (default 10:00) }.
+ * Due only when: enabled, it is at/after the reminder time today (local), nothing was logged today (since local midnight),
+ * and either nothing was ever logged or at least 24h passed since the last log.
+ */
+export function vitaminDStatus(events, settings = {}, now = Date.now()) {
+  const enabled = settings.enabled !== false, time = settings.time || VITD_DEFAULT_TIME;
+  const last = lastVitaminD(events, now), day0 = startOfDay(now);
+  const remindAt = day0 + parseHM(time) * MIN;
+  const loggedToday = !!last && last.start >= day0 && last.start <= now + 5 * MIN;
+  const enough = !last || now - last.start >= 24 * HOUR;
+  const due = enabled && now >= remindAt && !loggedToday && enough;
+  return { enabled, time, last, loggedToday, due, remindAt, nextAt: loggedToday || now < remindAt ? remindAt : null };
+}

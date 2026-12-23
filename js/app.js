@@ -8,7 +8,8 @@ import { esc, toLocalInput, fromLocalInput, fmtClock, fmtDur, HOUR, uid } from '
 import { openForm, saveForm, deleteEvent, timerToggle, autoEndSleep, autoEndSleepForTimer, timerSec, timerActive, refreshTimerWidget, parentNames } from './forms.js';
 import { dismissedPage, homePage, timelinePage, summaryPage, morePage, growthPage, pumpPage, healthPage, doctorPage, milestonesPage, settingsPage, APP, VERSION } from './pages.js';
 import { importCsvText } from './importer.js';
-import { dismissalState, foreverKey, feedDue } from './logic.js';
+import { dismissalState, foreverKey, feedDue, vitaminDStatus } from './logic.js';
+import { vitdSettings } from './pages.js';
 import { pushEnv, enablePush, disablePush, syncPush, currentSub } from './push.js';
 import { hashId } from './util.js';
 
@@ -111,6 +112,7 @@ function renderNow() {
   $app.innerHTML = screen === 'auth' ? authScreen() : screen === 'setup' ? setupScreen() : screen === 'onboard' ? onboardScreen() : screen === 'app' ? appScreen() : '<div class="hold" style="padding-top:30vh">Loading…</div>';
   for (const [id, v] of Object.entries(keep)) { const el = document.getElementById(id); if (el && !el.value) el.value = v; }
   if (screen === 'app') window.scrollTo(0, y); else window.scrollTo(0, 0);
+  if (screen === 'app') vitdLocalNotice();
   hydratePhotos(); updateTimerBar();
 }
 let pendingRender = false;
@@ -225,6 +227,19 @@ function submitOnboard() {
   ui.msg = ''; enterApp();
 }
 
+/* Vitamin D: while the app is open, show one local notification per day when the drops are due (only if notifications are allowed). */
+async function vitdLocalNotice() {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+    const now = Date.now(); if (!vitaminDStatus(store.all(), vitdSettings(), now).due) return;
+    const key = 'snacktime.vitd.notified', today = new Date(now).toDateString();
+    if (localStorage.getItem(key) === today) return;
+    localStorage.setItem(key, today);
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification('Vitamin D drops due', { body: `${st().household?.baby_name || 'Baby'} hasn't had today's Vitamin D drops yet.`, tag: 'snacktime-vitd', icon: 'icons/icon-192.png', badge: 'icons/favicon-32.png', data: { url: './', kind: 'vitd' } });
+  } catch { /* notifications unavailable */ }
+}
+
 /* ---------- feed reminders: household settings, snooze, push on/off ---------- */
 const pushState = ui.push = ui.push || { loaded: false };
 async function loadPushState() {
@@ -305,7 +320,7 @@ const ACTS = {
     if (open) { const done = store.upsert({ ...open, end: Date.now() }); ctx.sync.sync(); toast(`Woke up · slept ${fmtDur(done.end - done.start)}`, () => { store.upsert({ ...done, end: null }); ctx.sync.sync(); }); }
     else { const e = store.upsert(makeEvent('sleep')); ctx.sync.sync(); toast('Sleep started', () => { store.remove(e.id); ctx.sync.sync(); }); }
   },
-  vitd: () => { const e = store.upsert(makeEvent('health', { data: { kind: 'vitd', name: 'Vitamin D', dose: '400 IU' } })); ctx.sync.sync(); toast('Vitamin D logged', () => { store.remove(e.id); ctx.sync.sync(); }); },
+  vitd: () => { const e = store.upsert(makeEvent('health', { data: { kind: 'vitd', name: 'Vitamin D', dose: '400 IU', vitamin_d: true } })); ctx.sync.sync(); toast('☀️ Vitamin D logged', () => { store.remove(e.id); ctx.sync.sync(); }); },
   'q-toggle': el => { const q = store.get(el.dataset.id); if (q) { store.upsert({ ...q, data: { ...q.data, done: true } }); ctx.sync.sync(); } },
   'stash-used': el => { const b = store.get(el.dataset.id); if (b) { store.upsert({ ...b, data: { ...b.data, remaining: 0 } }); closeSheet(true); ctx.sync.sync(); toast('Bag marked as used'); } },
   'toggle-alert': el => { ui.openAlerts = { ...(ui.openAlerts || {}), [el.dataset.id]: !(ui.openAlerts || {})[el.dataset.id] }; render(); },
@@ -355,6 +370,11 @@ document.addEventListener('change', async e => {
   if (t.dataset && t.dataset.set) {
     const h = st().household;
     if (t.dataset.set === 'pedi') return store.setSettings({ pediPhone: t.value.trim() });
+    if (t.dataset.set === 'vitdon' || t.dataset.set === 'vitdtime') {
+      const cur = st().settings.vitd || {};
+      const v = t.dataset.set === 'vitdon' ? { ...cur, enabled: t.checked } : { ...cur, time: /^\d{2}:\d{2}$/.test(t.value) ? t.value : '10:00' };
+      store.setSettings({ vitd: v }); render(); return;
+    }
     if (t.dataset.set === 'feedint' || t.dataset.set === 'snoozeon') {
       const rp = t.dataset.set === 'feedint' ? { feed_interval_min: +t.value } : { snooze_enabled: t.checked };
       store.patch({ household: { ...h, ...rp } });
